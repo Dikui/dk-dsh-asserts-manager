@@ -374,6 +374,30 @@ test('bridge rejects non-owner peers and non-loopback or missing addresses', asy
   }
 })
 
+test('catalog accepts only the marked Desktop proxy shape when Origin is absent', async t => {
+  const previous = process.env.DSH_PROFILE
+  t.after(() => {
+    if (previous === undefined) delete process.env.DSH_PROFILE
+    else process.env.DSH_PROFILE = previous
+  })
+  process.env.DSH_PROFILE = 'desktop'
+  const {state} = await fixture(t)
+  const headers = {origin: undefined, 'sec-fetch-site': undefined, cookie: 'session=synthetic',
+    'x-local-assets-desktop': '1'}
+  const catalog = (extra = {}, peer = OWNER) => post(state, {action: 'catalog'}, {
+    headers: {...headers, ...extra}, peer,
+  })
+  assert.equal((await catalog()).status, 200)
+  for (const extra of [{origin: 'null'}, {origin: 'https://evil.example'}, {'sec-fetch-site': 'cross-site'},
+    {'sec-fetch-site': 'same-origin'}, {cookie: undefined}, {'x-local-assets-desktop': undefined},
+    {'x-local-assets-request': undefined}]) {
+    assert.equal((await catalog(extra)).status, 403, JSON.stringify(extra))
+  }
+  assert.equal((await catalog({}, null)).status, 403)
+  process.env.DSH_PROFILE = 'web'
+  assert.equal((await catalog()).status, 403)
+})
+
 test('bridge enforces loopback Host, same-Origin, fetch metadata and local request marker', async t => {
   const {state} = await fixture(t)
   const payload = {action: 'catalog', input: {}}

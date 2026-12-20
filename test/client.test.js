@@ -39,7 +39,7 @@ function createFakeDocument() {
 function loadClient(options = {}) {
   if (!options.React) options.React = { createElement() {} }
   let definition = null
-  const window = { __ModuleLoader__: { load(def) { definition = def } } }
+  const window = { location: options.location, __ModuleLoader__: { load(def) { definition = def } } }
   const document = options.document || createFakeDocument()
   new Function('window', 'document', clientSource)(window, document)
   assert.ok(definition, 'client bundle registers a module definition')
@@ -474,6 +474,15 @@ test('update builder emits only changed fields and honors name/custom/JSON error
   assert.throws(() => h.buildUpdateInput(Object.assign({}, same, { name: ' ' }), row), (err) => err.validation === 'nameRequired')
   assert.throws(() => h.buildUpdateInput(Object.assign({}, same, { customText: 'oops' }), row), (err) => err.validation === 'customInvalid')
   assert.throws(() => h.buildUpdateInput(Object.assign({}, same, { customText: '[]' }), row), (err) => err.validation === 'customInvalid')
+})
+
+test('only the Desktop app page marks catalog requests for proxy forwarding', async t => {
+  const mock = installFetch(() => ({ok: true, result: {}}))
+  t.after(mock.restore)
+  for (const url of ['dsh-app://app/', 'dsh-app://shell/', 'http://127.0.0.1:43123/']) {
+    await loadClient({location: new URL(url)}).helpers.dispatch('catalog', {})
+    assert.equal(mock.calls.at(-1).init.headers['x-local-assets-desktop'], url === 'dsh-app://app/' ? '1' : undefined)
+  }
 })
 
 test('dispatch: posts JSON to the namespaced bridge, returns result and surfaces structured failures', async () => {

@@ -730,6 +730,9 @@
       credentials: 'same-origin',
       body: JSON.stringify({ action: action, input: input == null ? {} : input })
     }
+    if (window.location && window.location.protocol === 'dsh-app:' && window.location.host === 'app') {
+      init.headers['x-local-assets-desktop'] = '1'
+    }
     if (opts.signal) init.signal = opts.signal
     var res
     try {

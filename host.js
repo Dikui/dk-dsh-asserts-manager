@@ -322,10 +322,15 @@ function checkSameOrigin(server, req, peer) {
   if (!host || !hosts.has(host)) throw new BridgeError(403, 'forbidden', '只接受本机同源页面的请求')
 
   const origin = header(req, 'origin')
-  if (!origin || origin.trim().toLowerCase() !== `${scheme}://${host}`) {
+  const fetchSite = header(req, 'sec-fetch-site')
+  // Desktop verifies dsh-app://app, strips both headers and injects its cookie.
+  // The client marker identifies the transport, not the authenticated owner.
+  const desktopProxy = process.env.DSH_PROFILE === 'desktop' &&
+    origin === undefined && fetchSite === undefined &&
+    header(req, 'x-local-assets-desktop') === '1' && !!header(req, 'cookie')?.trim()
+  if (!desktopProxy && origin?.trim().toLowerCase() !== `${scheme}://${host}`) {
     throw new BridgeError(403, 'forbidden', '请求必须带有同源 Origin')
   }
-  const fetchSite = header(req, 'sec-fetch-site')
   if (fetchSite !== undefined && !['same-origin', 'none'].includes(fetchSite.trim().toLowerCase())) {
     throw new BridgeError(403, 'forbidden', '不接受跨站请求')
   }
