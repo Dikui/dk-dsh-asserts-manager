@@ -1,0 +1,681 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const clientSource = fs.readFileSync(path.join(here, '..', 'client.js'), 'utf8')
+const zhLocale = JSON.parse(fs.readFileSync(path.join(here, '..', 'locale', 'zh.json'), 'utf8'))
+const enLocale = JSON.parse(fs.readFileSync(path.join(here, '..', 'locale', 'en.json'), 'utf8'))
+
+/* ------------------------------------------------------------------ */
+/* Synthetic host: native dynamic client bundle has no DOM, only the   */
+/* tiny surface used by Modal and the style injection.                 */
+/* ------------------------------------------------------------------ */
+function createFakeDocument() {
+  const head = {
+    children: [],
+    appendChild(el) { el.parentNode = this; this.children.push(el); return el },
+    removeChild(el) { const i = this.children.indexOf(el); if (i >= 0) this.children.splice(i, 1); el.parentNode = null; return el },
+  }
+  const listeners = new Map()
+  return {
+    activeElement: null,
+    head,
+    createElement(tag) { return { tagName: tag.toUpperCase(), id: '', textContent: '', parentNode: null, style: {} } },
+    getElementById(id) { return head.children.find((el) => el.id === id) || null },
+    addEventListener(type, fn) { if (!listeners.has(type)) listeners.set(type, []); listeners.get(type).push(fn) },
+    removeEventListener(type, fn) { const l = listeners.get(type) || []; const i = l.indexOf(fn); if (i >= 0) l.splice(i, 1) },
+    dispatchKey(key, opts = {}) {
+      const event = { key, shiftKey: !!opts.shiftKey, bubbles: true, prevented: false, stopped: false, preventDefault() { this.prevented = true }, stopPropagation() { this.stopped = true } }
+      for (const fn of [...(listeners.get('keydown') || [])]) fn(event)
+      return event
+    },
+    listenerCount(type) { return (listeners.get(type) || []).length },
+  }
+}
+
+function loadClient(options = {}) {
+  if (!options.React) options.React = { createElement() {} }
+  let definition = null
+  const window = { __ModuleLoader__: { load(def) { definition = def } } }
+  const document = options.document || createFakeDocument()
+  new Function('window', 'document', clientSource)(window, document)
+  assert.ok(definition, 'client bundle registers a module definition')
+  assert.equal(definition.id, 'dsh-local-assets')
+  const plugin = definition.factory((name) => { assert.equal(name, 'react'); return options.React })
+  return { plugin, definition, document, helpers: plugin.__testing }
+}
+
+function makeHost({ locale = 'zh' } = {}) {
+  const document = createFakeDocument()
+  const runtime = createReact()
+  const { plugin } = loadClient({ document, React: runtime.React })
+  const registered = {}
+  const effects = []
+  const sections = []
+  let current = locale
+  const subscribers = new Set()
+  const ctx = {
+    locale: {
+      register(namespace, dicts) { registered[namespace] = dicts; return () => { delete registered[namespace] } },
+      getSnapshot() { return { locale: current } },
+      subscribe(fn) { subscribers.add(fn); return () => subscribers.delete(fn) },
+      bind(namespace) { return (key, params) => interpolate(registered[namespace] ? registered[namespace][current][key] : key, params) },
+      setLocale(next) { current = next; for (const fn of [...subscribers]) fn() },
+    },
+    effect(fn, label) { const dispose = fn(); effects.push({ label, dispose }); return dispose },
+    slots: {
+      inject(name, callback) { return callback() },
+      register(meta, Component) { sections.push({ meta, Component }); return () => {} },
+    },
+  }
+  plugin.apply(ctx)
+  return { plugin, ctx, React: runtime.React, runtime, document, registered, effects, sections, helpers: plugin.__testing }
+}
+
+function interpolate(template, params) {
+  if (typeof template !== 'string') return template
+  return template.replace(/\{(\w+)\}/g, (_, key) => (params && params[key] !== undefined ? String(params[key]) : '{' + key + '}'))
+}
+
+/* ------------------------------------------------------------------ */
+/* Tiny React-compatible hooks renderer. It keeps component instances  */
+/* by tree position, renders host nodes as plain objects, runs passive  */
+/* effects and exposes props so tests click real bundle components.    */
+/* ------------------------------------------------------------------ */
+function createReact() {
+  const Fragment = Symbol.for('test.fragment')
+  function createElement(type, props, ...children) {
+    const merged = Object.assign({}, props || {})
+    if (children.length) merged.children = children.length === 1 ? children[0] : children
+    return { type, props: merged }
+  }
+  const runtime = { instances: new Map(), current: null, effects: [], dirty: false, rootVNode: null, rootNode: null }
+  let uid = 0
+  const FragmentStub = Fragment
+  const React = {
+    Fragment: FragmentStub,
+    createElement,
+    useState(initial) {
+      const inst = runtime.current
+      const i = inst.cursor++
+      if (!(i in inst.hooks)) inst.hooks[i] = typeof initial === 'function' ? initial() : initial
+      const set = (value) => {
+        const next = typeof value === 'function' ? value(inst.hooks[i]) : value
+        if (Object.is(next, inst.hooks[i])) return
+        inst.hooks[i] = next
+        runtime.dirty = true
+      }
+      return [inst.hooks[i], set]
+    },
+    useRef(initial) {
+      const inst = runtime.current
+      const i = inst.cursor++
+      if (!(i in inst.hooks)) inst.hooks[i] = { current: initial }
+      return inst.hooks[i]
+    },
+    useEffect(create, deps) {
+      const inst = runtime.current
+      const i = inst.cursor++
+      const prev = inst.hooks[i]
+      if (!prev || depsChanged(prev.deps, deps)) {
+        const slot = { create, deps, cleanup: prev ? prev.cleanup : undefined, pending: true }
+        inst.hooks[i] = slot
+        runtime.effects.push(slot)
+      }
+    },
+    useMemo(factory, deps) {
+      const inst = runtime.current
+      const i = inst.cursor++
+      const prev = inst.hooks[i]
+      if (!prev || depsChanged(prev.deps, deps)) inst.hooks[i] = { deps, value: factory() }
+      return inst.hooks[i].value
+    },
+    useCallback(fn, deps) { return React.useMemo(() => fn, deps) },
+    useId() {
+      const inst = runtime.current
+      const i = inst.cursor++
+      if (!(i in inst.hooks)) inst.hooks[i] = 'la-test-' + (++uid)
+      return inst.hooks[i]
+    },
+    useSyncExternalStore(_subscribe, getSnapshot) { return getSnapshot() },
+  }
+
+  function depsChanged(prev, next) {
+    if (!prev || !next || prev.length !== next.length) return true
+    for (let i = 0; i < prev.length; i++) if (!Object.is(prev[i], next[i])) return true
+    return false
+  }
+
+  function renderChildren(children, base) {
+    if (Array.isArray(children)) {
+      return children.map((child, i) => renderNode(child, base + '.' + i)).filter(Boolean)
+    }
+    return children === undefined || children === null || children === false || children === true ? [] : [renderNode(children, base + '.0')]
+  }
+
+  function renderComponent(type, props, key) {
+    let inst = runtime.instances.get(key)
+    if (!inst || inst.type !== type) {
+      if (inst) cleanupInstance(inst)
+      inst = { type, hooks: [] }
+      runtime.instances.set(key, inst)
+    }
+    inst.cursor = 0
+    const prev = runtime.current
+    runtime.current = inst
+    let out
+    try { out = type(props) } finally { runtime.current = prev }
+    inst.vnode = out
+    return renderNode(out, key + '/r')
+  }
+
+  function renderNode(vnode, key) {
+    if (vnode === null || vnode === undefined || vnode === false || vnode === true) return null
+    if (Array.isArray(vnode)) return { kind: 'fragment', children: renderChildren(vnode, key) }
+    if (typeof vnode === 'string' || typeof vnode === 'number') return { kind: 'text', text: String(vnode), props: {} }
+    if (typeof vnode !== 'object' || !vnode.type) return null
+    const { type, props = {} } = vnode
+    if (type === FragmentStub) return { kind: 'fragment', children: renderChildren(props.children, key) }
+    if (typeof type === 'function') return renderComponent(type, props, key)
+    if (typeof type === 'object' && type.$$typeof) return { kind: 'host', type: 'slow', props, children: renderChildren(props.children, key) }
+    const node = { kind: 'host', type, props, children: renderChildren(props.children, key) }
+    node.focus = () => { node.focused = true }
+    node.getClientRects = () => [{ width: 1, height: 1 }]
+    node.querySelectorAll = () => []
+    node.querySelector = (selector) => {
+      if (selector === '[data-autofocus]') return findHost(node, (n) => n.props['data-autofocus'] !== undefined) || null
+      return { focus() {}, getClientRects() { return [{ width: 1, height: 1 }] } }
+    }
+    if (props.className && /\bla-modal-body\b/.test(props.className)) node.scrollTop = 400
+    if (props.ref && typeof props.ref === 'object') props.ref.current = node
+    return node
+  }
+
+  function cleanupInstance(inst) {
+    for (const hook of inst.hooks) {
+      if (hook && typeof hook.cleanup === 'function') { try { hook.cleanup() } catch (_) {} hook.cleanup = undefined }
+    }
+  }
+
+  function runEffects() {
+    const list = runtime.effects
+    runtime.effects = []
+    for (const slot of list) {
+      if (!slot.pending) continue
+      slot.pending = false
+      if (typeof slot.cleanup === 'function') { try { slot.cleanup() } catch (_) {} }
+      const cleanup = slot.create()
+      slot.cleanup = typeof cleanup === 'function' ? cleanup : undefined
+    }
+  }
+
+  function render(vnode) {
+    if (vnode !== undefined) runtime.rootVNode = vnode
+    let guard = 0
+    do {
+      runtime.dirty = false
+      runtime.rootNode = renderNode(runtime.rootVNode, 'root')
+      runEffects()
+      if (runtime.dirty && ++guard > 40) throw new Error('renderer did not settle')
+    } while (runtime.dirty)
+    return runtime.rootNode
+  }
+
+  return {
+    React,
+    render,
+    get node() { return runtime.rootNode },
+    flush() { if (runtime.dirty) render() },
+    dispose() {
+      for (const inst of runtime.instances.values()) cleanupInstance(inst)
+      runtime.instances.clear()
+    },
+  }
+}
+
+async function settle(renderer, rounds = 6) {
+  for (let i = 0; i < rounds; i++) {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    renderer.flush()
+  }
+}
+
+function walk(node, fn) {
+  if (!node) return
+  fn(node)
+  if (node.children) for (const child of node.children) walk(child, fn)
+}
+
+function findAll(root, predicate) {
+  const out = []
+  walk(root, (node) => { if (predicate(node)) out.push(node) })
+  return out
+}
+
+function textOf(node) {
+  if (!node) return ''
+  if (node.kind === 'text') return node.text
+  return (node.children || []).map(textOf).join(' ')
+}
+
+function findHost(root, predicate) {
+  return findAll(root, (node) => node.kind === 'host' && predicate(node))[0] || null
+}
+
+function findButton(root, text) {
+  return findAll(root, (node) => node.kind === 'host' && node.type === 'button' && textOf(node).trim().includes(text))[0] || null
+}
+
+function assertNoAutofocus(root, why) {
+  const marked = findAll(root, (node) => node.kind === 'host' && node.props['data-autofocus'] !== undefined)
+  assert.equal(marked.length, 0, why || 'no element inside this dialog should request autofocus')
+}
+
+function installFetch(handler) {
+  const calls = []
+  const original = globalThis.fetch
+  globalThis.fetch = async (url, init = {}) => {
+    const body = init && init.body ? JSON.parse(init.body) : null
+    calls.push({ url, init, body })
+    const reply = await handler(body, calls.length - 1)
+    const status = reply && reply.status ? reply.status : 200
+    return { ok: status >= 200 && status < 300, status, async json() { return reply && reply.body ? reply.body : reply } }
+  }
+  return { calls, restore() { globalThis.fetch = original } }
+}
+
+const readyCatalog = (extra = {}) => Object.assign({
+  configured: true,
+  configVersion: 1,
+  bindingKeys: [],
+  global: { instructions: '', required: [], permissions: { search: false, read: false, plan: false } },
+  libraries: [
+    { id: 'experience', name: '经验库', instructions: '', required: [], permissions: { search: false, read: false, plan: false } },
+    { id: 'ideas', name: '想法库', instructions: '', required: [], permissions: { search: false, read: false, plan: false } },
+  ],
+  issues: [],
+  pending: [],
+}, extra)
+
+function mount(host) {
+  const section = host.sections.find((entry) => entry.meta.id === 'dsh-local-assets')
+  assert.ok(section, 'settings section registered')
+  host.runtime.render(host.React.createElement(section.Component, {}))
+  return host.runtime
+}
+
+/* ------------------------------------------------------------------ */
+/* Pure helpers                                                        */
+/* ------------------------------------------------------------------ */
+test('registration: locale namespaces, style effect and settings section label are valid', () => {
+  const document = createFakeDocument()
+  const { plugin } = loadClient({ document })
+  const registrations = []
+  const effects = []
+  const sections = []
+  const subscribers = new Set()
+  const ctx = {
+    locale: {
+      register(ns, dicts) { registrations.push({ ns, dicts }); return () => {} },
+      getSnapshot() { return { locale: 'zh' } },
+      subscribe(fn) { subscribers.add(fn); return () => subscribers.delete(fn) },
+      bind(ns) { return (key) => registrations.find((r) => r.ns === ns).dicts.zh[key] },
+    },
+    effect(fn, label) { effects.push({ label, dispose: fn() }) },
+    slots: { inject(name, cb) { return cb() }, register(meta, Component) { sections.push({ meta, Component }); return () => {} } },
+  }
+  plugin.apply(ctx)
+  assert.equal(registrations.length, 1)
+  assert.equal(registrations[0].ns, 'dsh-local-assets')
+  assert.ok(registrations[0].dicts.zh && registrations[0].dicts.en)
+  assert.equal(effects.length, 2)
+  assert.deepEqual(effects.map((e) => e.label), ['dsh-local-assets: locale', 'dsh-local-assets: styles'])
+  assert.equal(typeof effects[1].dispose, 'function')
+  assert.equal(document.head.children.length, 1)
+  const style = document.head.children[0]
+  assert.equal(style.id, 'dsh-local-assets-style')
+  assert.ok(style.textContent.length > 5000)
+  // applying a second time must not duplicate the stylesheet
+  plugin.apply(ctx)
+  assert.equal(document.head.children.length, 1)
+  assert.equal(sections.length, 2)
+  const meta = sections[0].meta
+  assert.equal(meta.name, 'settings.section')
+  assert.equal(meta.id, 'dsh-local-assets')
+  assert.equal(typeof meta.label, 'function', 'host supports function thunk labels as used by official plugins')
+  assert.equal(meta.label(), '本地资产中心')
+  assert.equal(typeof sections[0].Component, 'function')
+  // Effect teardown is clean.
+  effects[1].dispose()
+  assert.equal(document.head.children.length, 0)
+})
+
+test('locales: zh/en dictionaries have identical keys, non-empty strings and intact placeholders', () => {
+  const { plugin } = loadClient()
+  const helpers = plugin.__testing
+  const zh = helpers.MESSAGES.zh
+  const en = helpers.MESSAGES.en
+  assert.ok(Object.keys(zh).length > 300)
+  assert.deepEqual(Object.keys(zh).sort(), Object.keys(en).sort())
+  for (const key of Object.keys(zh)) {
+    assert.equal(typeof zh[key], 'string', key)
+    assert.ok(zh[key].trim().length > 0, 'zh ' + key)
+    assert.ok(en[key].trim().length > 0, 'en ' + key)
+    const placeholders = (s) => [...s.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort().join(',')
+    assert.equal(placeholders(zh[key]), placeholders(en[key]), 'placeholder mismatch at ' + key)
+  }
+  for (const file of [zhLocale, enLocale]) {
+    const flat = []
+    const visit = (value, prefix) => {
+      if (value && typeof value === 'object') for (const [k, v] of Object.entries(value)) visit(v, prefix ? prefix + '.' + k : k)
+      else flat.push([prefix, value])
+    }
+    visit(file, '')
+    assert.ok(flat.length >= 2)
+    for (const [key, value] of flat) assert.equal(typeof value, 'string', key)
+  }
+  const zhKeys = Object.keys(zhLocale.flat ? {} : zhLocale)
+  const enKeys = Object.keys(enLocale)
+  assert.equal(JSON.stringify(Object.keys(zhLocale).sort()), JSON.stringify(Object.keys(enLocale).sort()))
+  void zhKeys; void enKeys
+})
+
+test('ux copy: blocked experience promotion and default ideas hint exist in both languages', () => {
+  const helpers = loadClient().plugin.__testing
+  assert.equal(helpers.MESSAGES.zh['detail.experiencePromoteBlocked'], '请新建带日志 ZIP 的记录，核对后归档草稿')
+  assert.match(helpers.MESSAGES.en['detail.experiencePromoteBlocked'], /ZIP/i)
+  assert.ok(helpers.MESSAGES.zh['create.field.tagsPlaceholder'])
+  assert.equal(helpers.MESSAGES.zh['field.tagsPlaceholder'], undefined)
+  assert.match(helpers.MESSAGES.zh['setup.agentNote'], /agentLibraries/)
+  assert.match(helpers.MESSAGES.zh['setup.agentNote'], /\[\]/)
+  for (const key of ['setup.desc', 'setup.rootPlaceholder', 'setup.rootHint', 'setup.submit', 'setup.retry', 'setup.waiting']) {
+    assert.ok(helpers.MESSAGES.zh[key], key)
+  }
+})
+
+test('pure helpers: search input, required fields, permissions and API payloads', () => {
+  const h = loadClient().plugin.__testing
+  assert.deepEqual(h.buildSearchInput({ q: '  ', library: 'tools', tags: [' a ', 'a', '', 'b'], status: '  ' }, 20, 10), { limit: 10, offset: 20, library: 'tools', tags: ['a', 'b'] })
+  assert.equal(h.isSlug('good-slug-1'), true)
+  assert.equal(h.isSlug('Bad Slug'), false)
+  assert.equal(h.isSlug('-bad'), false)
+  for (const bad of ['', '../x', 'a//b', 'a/./b', '/abs', 'a/../b', 'a\\b', 'C:foo', 'a:b']) assert.equal(h.isSafeRelPath(bad), false, bad)
+  assert.equal(h.isSafeRelPath('content/note.zip'), true)
+  assert.deepEqual(h.normalizeRequired(['unknown', 'status', 'tags', 'status']), ['tags', 'status'])
+  assert.deepEqual(h.normalizePermissions({ search: 1, plan: true }), { search: true, read: false, plan: true })
+  const lib = { id: 'ideas', required: ['tags', 'status'], permissions: { search: false, read: true, plan: false } }
+  const global = { required: ['summary', 'tags'], permissions: { search: true, read: false, plan: true } }
+  assert.deepEqual(h.effectiveRequired(lib, global), ['tags', 'summary', 'status'])
+  // A capability is effective only when both the global and library policy allow it.
+  assert.deepEqual(h.effectivePermissions(lib, global), { search: false, read: false, plan: false })
+  assert.deepEqual(h.effectivePermissions({ permissions: { search: true, read: true, plan: false } }, { permissions: { search: true, read: true, plan: true } }), { search: true, read: true, plan: false })
+  assert.deepEqual(h.missingRequiredFields(['tags', 'summary', 'status', 'notes'], { tags: [], summary: 'x', status: ' ', notes: 'ok' }), ['tags', 'status'])
+  assert.deepEqual(h.diffMeta({ name: 'a', tags: ['x'], custom: { a: 1 } }, { name: 'b', tags: ['x', 'y'], custom: { a: 1 } }), [
+    { key: 'name', before: 'a', after: 'b' },
+    { key: 'tags', before: ['x'], after: ['x', 'y'] },
+  ])
+  assert.deepEqual(h.buildLibraryPayload({ id: 'ideas', name: ' 想法 ', instructions: ' use ', required: ['tags', 'nope'], permissions: { search: true } }, 3), {
+    configVersion: 3, library: { id: 'ideas', name: '想法', instructions: ' use ', required: ['tags'], permissions: { search: true, read: false, plan: false } },
+  })
+  assert.deepEqual(h.buildGlobalPayload({ instructions: 'g', required: ['status'], permissions: { read: true } }, 4), {
+    configVersion: 4, global: { instructions: 'g', required: ['status'], permissions: { search: false, read: true, plan: false } },
+  })
+  assert.deepEqual(h.parseJsonObject(' {"a":1} '), { ok: true, value: { a: 1 } })
+  assert.equal(h.parseJsonObject('[]').ok, false)
+  assert.equal(h.parseJsonObject('{bad').ok, false)
+})
+
+test('create validation: evidence, lifecycle and reference storage are enforced before any write', () => {
+  const h = loadClient().plugin.__testing
+  const experience = { id: 'experience' }
+  const base = { library: 'experience', name: 'My note', mode: 'inspiration', lifecycle: 'inbox', tags: [], summary: '', status: '', source: '', notes: '', customText: '' }
+  assert.equal(h.validateCreateForm(base, experience, []), null)
+  assert.equal(h.validateCreateForm(Object.assign({}, base, { lifecycle: 'active' }), experience, []), 'activeExperienceNeedsEvidence')
+  assert.equal(h.validateCreateForm(Object.assign({}, base, { lifecycle: 'active', mode: 'file', evidence: true }), experience, []), 'sourceFileRequired')
+  assert.equal(h.validateCreateForm(Object.assign({}, base, { lifecycle: 'active', mode: 'file', evidence: true, sourceFile: 'notes.zip' }), experience, []), null)
+  assert.equal(h.validateCreateForm(Object.assign({}, base, { evidence: true, mode: 'file', sourceFile: 'notes.txt' }), experience, []), 'evidenceNeedsZip')
+  assert.equal(h.validateCreateForm(Object.assign({}, base, { evidence: true, mode: 'inspiration' }), experience, []), 'evidenceNeedsFile')
+  assert.equal(h.validateCreateForm(Object.assign({}, base, { evidence: true, mode: 'file', sourceFile: 'notes.zip' }), { id: 'ideas' }, []), 'evidenceNeedsExperience')
+  assert.equal(h.validateCreateForm(Object.assign({}, base, { name: '  ' }), experience, []), 'nameRequired')
+  assert.equal(h.validateCreateForm(Object.assign({}, base, { mode: 'reference', refRoot: 'root-a', refPath: 'dir/file.md' }), experience, []), 'refRootInvalid')
+  assert.equal(h.validateCreateForm(Object.assign({}, base, { mode: 'reference', refRoot: 'root-a', refPath: 'dir/file.md' }), experience, ['root-a']), null)
+  assert.equal(h.validateCreateForm(Object.assign({}, base, { mode: 'reference', refRoot: 'root-a', refPath: '../escape' }), experience, ['root-a']), 'refPathInvalid')
+  assert.equal(h.validateCreateForm(Object.assign({}, base, { tags: [], customText: '[1]' }), experience, []), 'customInvalid')
+
+  assert.deepEqual(h.buildCreateInput(Object.assign({}, base, { name: '  My note ', tags: [' a ', 'a'], summary: ' s ', status: ' draft ', source: 'me', notes: ' n ', customText: '{"k":1}' }), experience, []), {
+    op: 'create',
+    patch: { library: 'experience', name: 'My note', lifecycle: 'inbox', tags: ['a'], summary: 's', status: 'draft', source: 'me', notes: 'n', storage: { mode: 'managed' }, custom: { k: 1 } },
+  })
+  assert.deepEqual(h.buildCreateInput(Object.assign({}, base, { name: 'Ref', mode: 'reference', refRoot: 'root-a', refPath: 'dir/file.md' }), { id: 'ideas' }, ['root-a']).patch.storage, { mode: 'reference', root: 'root-a', path: 'dir/file.md' })
+  assert.throws(() => h.buildCreateInput(Object.assign({}, base, { name: '' }), experience, []), (err) => err.validation === 'nameRequired')
+  const evidenceInput = h.buildCreateInput(Object.assign({}, base, { mode: 'file', sourceFile: ' logs.zip ', evidence: true, entry: 'should-drop.md' }), experience, [])
+  assert.deepEqual(evidenceInput.sourceFile, 'logs.zip')
+  assert.equal(evidenceInput.evidence, true)
+  assert.equal(evidenceInput.patch.entry, undefined)
+})
+
+test('update builder emits only changed fields and honors name/custom/JSON errors', () => {
+  const h = loadClient().plugin.__testing
+  const row = { meta: { id: 'abc', name: 'Old', tags: ['a'], summary: 'sum', status: 'draft', source: 'me', notes: 'n', custom: { k: 1 } }, version: 7 }
+  const same = { name: 'Old', tags: ['a', 'a'], summary: 'sum ', status: 'draft', source: 'me', notes: 'n', customText: '{"k":1}' }
+  assert.equal(h.buildUpdateInput(same, row), null)
+  assert.deepEqual(h.buildUpdateInput(Object.assign({}, same, { name: ' New ', summary: 'changed', tags: ['a', 'b'], customText: '{ "k": 2 }' }), row), {
+    op: 'update', id: 'abc', version: 7, patch: { name: 'New', tags: ['a', 'b'], summary: 'changed', custom: { k: 2 } },
+  })
+  assert.deepEqual(h.buildUpdateInput(Object.assign({}, same, { customText: '' }), row).patch, { custom: {} })
+  assert.throws(() => h.buildUpdateInput(Object.assign({}, same, { name: ' ' }), row), (err) => err.validation === 'nameRequired')
+  assert.throws(() => h.buildUpdateInput(Object.assign({}, same, { customText: 'oops' }), row), (err) => err.validation === 'customInvalid')
+  assert.throws(() => h.buildUpdateInput(Object.assign({}, same, { customText: '[]' }), row), (err) => err.validation === 'customInvalid')
+})
+
+test('dispatch: posts JSON to the namespaced bridge, returns result and surfaces structured failures', async () => {
+  const h = loadClient().plugin.__testing
+  const mock = installFetch((body) => {
+    if (body.action === 'ok') return { ok: true, result: { value: 42 } }
+    if (body.action === 'coded') return { ok: false, status: 409, error: { code: 'VERSION_CONFLICT', message: '版本冲突' } }
+    if (body.action === 'empty') return { ok: false, status: 500, error: {} }
+    throw new Error('socket closed')
+  })
+  try {
+    assert.deepEqual(await h.dispatch('ok', { x: 1 }), { value: 42 })
+    const call = mock.calls[0]
+    assert.equal(call.url, '/local-assets/api/dispatch')
+    assert.equal(call.init.method, 'POST')
+    assert.equal(call.init.credentials, 'same-origin')
+    assert.equal(call.init.headers['content-type'], 'application/json')
+    assert.equal(call.init.headers['x-local-assets-request'], '1')
+    assert.deepEqual(call.body, { action: 'ok', input: { x: 1 } })
+    await assert.rejects(h.dispatch('coded', {}), (err) => err.message === '版本冲突' && err.code === 'VERSION_CONFLICT' && err.status === 409)
+    await assert.rejects(h.dispatch('empty', {}), (err) => err.message === 'HTTP 500' && err.status === 500)
+    await assert.rejects(h.dispatch('die', {}), (err) => err.code === 'NETWORK' && /socket closed/.test(err.message))
+    assert.deepEqual(mock.calls.at(-1).body, { action: 'die', input: {} })
+  } finally { mock.restore() }
+})
+
+/* ------------------------------------------------------------------ */
+/* Rendered flows against the native client bundle                     */
+/* ------------------------------------------------------------------ */
+const NOW = new Date('2026-12-20T12:00:00.000Z')
+
+async function bootReady(handler, host) {
+  const mock = installFetch(handler)
+  const rt = mount(host)
+  await settle(rt)
+  return { mock, rt }
+}
+
+test('setup: collect root, submit host action, show reload notice, then retry into the catalog', async () => {
+  const host = makeHost()
+  let configured = false
+  const setupBodies = []
+  const mock = installFetch((body) => {
+    if (body.action === 'catalog') return { ok: true, result: configured ? readyCatalog() : { configured: false, libraries: [], issues: [], pending: [] } }
+    if (body.action === 'setup') {
+      setupBodies.push(body)
+      configured = true
+      return { ok: true, result: { configured: true } }
+    }
+    if (body.action === 'search') return { ok: true, result: { items: [], total: 0 } }
+    throw new Error('unexpected action ' + body.action)
+  })
+  try {
+    const rt = mount(host)
+    await settle(rt)
+    assert.match(textOf(rt.node), /连接你的资产根目录/)
+    assert.match(textOf(rt.node), /agentLibraries/)
+    assert.match(textOf(rt.node), /默认值为 \[\]/)
+    assert.equal(mock.calls[0].body.action, 'catalog')
+
+    const input = findAll(rt.node, (n) => n.kind === 'host' && n.type === 'input' && n.props.id === 'la-setup-root')[0]
+    assert.ok(input, 'root path input rendered')
+    const form = findHost(rt.node, (n) => typeof n.type === 'string' && n.props.className && /\bla-setup-form\b/.test(n.props.className))
+    assert.ok(form, 'setup form rendered')
+    assert.equal(findHost(rt.node, (n) => n.props.id === 'la-setup-root-err'), null)
+
+    // Empty path: client-side validation message, no setup request.
+    input.props.onChange({ target: { value: '   ' } })
+    rt.flush()
+    const rerenderedForm = findHost(rt.node, (n) => typeof n.type === 'string' && n.props.className && /\bla-setup-form\b/.test(n.props.className))
+    rerenderedForm.props.onSubmit({ preventDefault() {} })
+    rt.flush()
+    assert.equal(setupBodies.length, 0)
+    assert.match(textOf(rt.node), /请先填写资产根目录的绝对路径/)
+
+    const root = '/tmp/dsh-local-assets-ui-test'
+    const input2 = findAll(rt.node, (n) => n.kind === 'host' && n.type === 'input' && n.props.id === 'la-setup-root')[0]
+    input2.props.onChange({ target: { value: '  ' + root + '  ' } })
+    rt.flush()
+    const form2 = findHost(rt.node, (n) => typeof n.type === 'string' && n.props.className && /\bla-setup-form\b/.test(n.props.className))
+    let prevented = false
+    form2.props.onSubmit({ preventDefault() { prevented = true } })
+    await settle(rt)
+    assert.equal(prevented, true)
+    assert.equal(setupBodies.length, 1)
+    assert.deepEqual(setupBodies[0], { action: 'setup', input: { root } })
+    assert.match(textOf(rt.node), /初始化成功，目录配置已保存/)
+    assert.match(textOf(rt.node), /重试连接/)
+
+    const retry = findButton(rt.node, '重试连接')
+    assert.ok(retry, 'retry button appears after setup')
+    retry.props.onClick()
+    await settle(rt)
+    assert.match(textOf(rt.node), /本地资产中心/)
+    assert.ok(findHost(rt.node, (n) => n.props.id === 'la-tab-assets'), 'catalog tabbar rendered after reconnect')
+    assert.equal(mock.calls.filter((c) => c.body.action === 'catalog').length, 2)
+    rt.dispose()
+  } finally { mock.restore() }
+})
+
+test('proposal dialog: confirming has no autofocus and a failed commit scrolls the top error into view', async () => {
+  const host = makeHost()
+  const p = {
+    token: 'proposal-token-1', op: 'update', rel: 'tools/old.md',
+    before: { name: '旧名称', tags: ['a'], summary: '旧摘要', status: 'draft', source: 'me', notes: 'n' },
+    after: { name: '新名称', tags: ['a', 'b'], summary: '新摘要', status: 'draft', source: 'me', notes: 'n' },
+    warnings: [], expiresAt: new Date(Date.now() + 10 * 60 * 1000).toISOString(),
+    sourceFile: null, sourceDigest: null,
+  }
+  const mock = installFetch((body) => {
+    if (body.action === 'catalog') return { ok: true, result: readyCatalog({ pending: [p] }) }
+    if (body.action === 'search') return { ok: true, result: { items: [], total: 0 } }
+    if (body.action === 'commit') return { ok: false, status: 409, error: { code: 'VERSION_CONFLICT', message: '版本冲突，请重新读取' } }
+    throw new Error('unexpected action ' + body.action)
+  })
+  try {
+    const rt = mount(host)
+    await settle(rt)
+    const proposalTab = findAll(rt.node, (n) => n.kind === 'host' && n.props.id === 'la-tab-proposals')[0]
+    assert.ok(proposalTab, 'proposals tab exists')
+    proposalTab.props.onClick()
+    rt.flush()
+    assert.match(textOf(rt.node), /新名称/)
+    const card = findAll(rt.node, (n) => n.kind === 'host' && typeof n.props.className === 'string' && /\bla-proposal-card\b/.test(n.props.className))[0]
+    assert.ok(card, 'pending proposal card rendered')
+    card.props.onClick()
+    rt.flush()
+    assert.match(textOf(rt.node), /确认变更提案/)
+    assert.match(textOf(rt.node), /旧摘要/)
+    assert.match(textOf(rt.node), /新摘要/)
+    const confirm = findButton(rt.node, '确认提交')
+    assert.ok(confirm, 'confirm button rendered')
+    assert.equal(confirm.props['data-autofocus'], undefined, 'proposal confirm must not request autofocus')
+    assertNoAutofocus(rt.node, 'proposal dialog must not autofocus any control')
+    const body = findHost(rt.node, (n) => typeof n.props.className === 'string' && /\bla-modal-body\b/.test(n.props.className))
+    assert.ok(body, 'modal body rendered')
+    // The synthetic renderer starts modal bodies scrolled down to make the
+    // scrollTop reset observable after the failed commit.
+    assert.equal(body.scrollTop, 400)
+    confirm.props.onClick()
+    await settle(rt)
+    const commitCall = mock.calls.find((c) => c.body.action === 'commit')
+    assert.ok(commitCall, 'commit dispatched')
+    assert.deepEqual(commitCall.body, { action: 'commit', input: { token: 'proposal-token-1' } })
+    assert.match(textOf(rt.node), /版本冲突，请重新读取/)
+    const bodyAfter = findHost(rt.node, (n) => typeof n.props.className === 'string' && /\bla-modal-body\b/.test(n.props.className))
+    assert.ok(bodyAfter, 'modal stays open after error')
+    assert.equal(bodyAfter.scrollTop, 0, 'modal top error scrolled into view')
+    rt.dispose()
+  } finally { mock.restore() }
+})
+
+test('detail: an experience draft without evidence hides promote and explains how to archive it', async () => {
+  const host = makeHost()
+  const meta = {
+    id: 'exp-draft-1', name: '未验证经验', library: 'experience', lifecycle: 'inbox', evidence: false,
+    tags: [], summary: '', status: '', source: '', notes: '', storage: { mode: 'managed' }, entry: '',
+    created_at: NOW.toISOString(), updated_at: NOW.toISOString(),
+  }
+  const calls = []
+  const mock = installFetch((body) => {
+    calls.push(body)
+    if (body.action === 'catalog') return { ok: true, result: readyCatalog() }
+    if (body.action === 'search') return { ok: true, result: { items: [{ rel: 'experience/exp-draft-1.md', meta }], total: 1 } }
+    if (body.action === 'read') return { ok: true, result: { meta, rel: 'experience/exp-draft-1.md', version: 3, text: '' } }
+    throw new Error('unexpected action ' + body.action)
+  })
+  try {
+    const rt = mount(host)
+    await settle(rt)
+    assert.match(textOf(rt.node), /未验证经验/)
+    const card = findHost(rt.node, (n) => typeof n.props.className === 'string' && n.props.className.split(/\s+/).includes('la-asset-card'))
+    assert.ok(card, 'asset card rendered')
+    card.props.onClick()
+    await settle(rt)
+    assert.ok(calls.some((c) => c.action === 'read' && c.input.id === 'exp-draft-1'))
+    assert.match(textOf(rt.node), /请新建带日志 ZIP 的记录，核对后归档草稿/)
+    assert.equal(findButton(rt.node, '转为正式资产'), null, 'promote action hidden for unsupported experience draft')
+    const blocked = findAll(rt.node, (n) => n.kind === 'host' && n.props['data-promote-blocked'] === 'true')
+    assert.equal(blocked.length, 1)
+    // Must not try to open restricted content as plain text.
+    assert.equal(calls.some((c) => c.action === 'read' && c.input.content === true), false)
+    rt.dispose()
+  } finally { mock.restore() }
+})
+
+test('create modal: quick note defaults to the ideas library and confirm is not autofocus', async () => {
+  const host = makeHost()
+  const mock = installFetch((body) => {
+    if (body.action === 'catalog') return { ok: true, result: readyCatalog() }
+    if (body.action === 'search') return { ok: true, result: { items: [], total: 0 } }
+    throw new Error('unexpected action ' + body.action)
+  })
+  try {
+    const rt = mount(host)
+    await settle(rt)
+    const collect = findAll(rt.node, (n) => n.kind === 'host' && n.type === 'button' && textOf(n).trim() === '收集资产')
+    assert.ok(collect.length > 0, 'collect action available')
+    collect[0].props.onClick()
+    rt.flush()
+    assert.match(textOf(rt.node), /收集资产/)
+    const select = findHost(rt.node, (n) => n.type === 'select' && n.props.id === 'la-c-library')
+    assert.ok(select, 'library select rendered')
+    assert.equal(select.props.value, 'ideas', 'quick notes start in ideas, not experience')
+    const submit = findButton(rt.node, '生成新建提案')
+    assert.ok(submit)
+    assert.equal(submit.props['data-autofocus'], undefined, 'create confirm is not autofocused')
+    rt.dispose()
+  } finally { mock.restore() }
+})

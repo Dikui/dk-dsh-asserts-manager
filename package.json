@@ -1,0 +1,44 @@
+{
+  "name": "dsh-local-assets",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "dsh": "0.3.0-rc.4"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "*.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "icon.svg",
+    "skills",
+    "README.md"
+  ],
+  "scripts": {
+    "check": "node --check client.js && node --input-type=module -e \"import 'dsh-local-assets'\"",
+    "test": "node --test test/*.test.js"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-settings",
+        "@deepseek-ai/dsh-client-locale"
+      ]
+    }
+  },
+  "dependencies": {
+    "fflate": "^0.8.4",
+    "yaml": "^2.9.1"
+  }
+}

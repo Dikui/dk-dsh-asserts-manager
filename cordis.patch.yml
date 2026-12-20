@@ -1,0 +1,4 @@
+- insert:
+    - id: dsh-local-assets
+      name: dsh-local-assets
+      config: {}
