@@ -55,12 +55,13 @@ async function disposeState(state) {
   for (const disposer of state.disposers.splice(0).reverse()) await disposer()
 }
 
-async function fixture(t) {
+async function fixture(t, profile) {
   const parent = await realpath(tmpdir())
   const base = await mkdtemp(join(parent, 'local-assets-host-'))
   const root = join(base, 'assets')
   await mkdir(root)
   const {ctx, state} = makeContext()
+  ctx.get = name => name === 'profileContext' && profile ? {name: profile} : undefined
   apply(ctx, {root, agentLibraries: ['ideas', 'experience']})
   let closed = false
   const cleanup = async () => {
@@ -380,22 +381,25 @@ test('catalog accepts only the marked Desktop proxy shape when Origin is absent'
     if (previous === undefined) delete process.env.DSH_PROFILE
     else process.env.DSH_PROFILE = previous
   })
-  process.env.DSH_PROFILE = 'desktop'
-  const {state} = await fixture(t)
-  const headers = {origin: undefined, 'sec-fetch-site': undefined, cookie: 'session=synthetic',
+  delete process.env.DSH_PROFILE
+  const {state} = await fixture(t, 'desktop')
+  const headers = {origin: undefined, 'sec-fetch-site': undefined, cookie: 'dsh-desktop-session=synthetic',
     'x-local-assets-desktop': '1'}
   const catalog = (extra = {}, peer = OWNER) => post(state, {action: 'catalog'}, {
     headers: {...headers, ...extra}, peer,
   })
   assert.equal((await catalog()).status, 200)
   for (const extra of [{origin: 'null'}, {origin: 'https://evil.example'}, {'sec-fetch-site': 'cross-site'},
-    {'sec-fetch-site': 'same-origin'}, {cookie: undefined}, {'x-local-assets-desktop': undefined},
+    {'sec-fetch-site': 'same-origin'}, {cookie: undefined}, {cookie: 'other=synthetic'}, {'x-local-assets-desktop': undefined},
     {'x-local-assets-request': undefined}]) {
     assert.equal((await catalog(extra)).status, 403, JSON.stringify(extra))
   }
   assert.equal((await catalog({}, null)).status, 403)
-  process.env.DSH_PROFILE = 'web'
-  assert.equal((await catalog()).status, 403)
+  process.env.DSH_PROFILE = 'desktop'
+  for (const profile of ['web', undefined]) {
+    const other = await fixture(t, profile)
+    assert.equal((await post(other.state, {action: 'catalog'}, {headers})).status, 403)
+  }
 })
 
 test('bridge enforces loopback Host, same-Origin, fetch metadata and local request marker', async t => {

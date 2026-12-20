@@ -119,11 +119,12 @@ export function apply(ctx, config = {}) {
     return {ok:true}
   }
   ctx.inject(['webServer'], child => {
+    const desktop = child.get?.('profileContext')?.name === 'desktop'
     child.effect(() => child.webServer.register({
       kind: 'exact',
       path: ROUTE_PATH,
       auth: 'required',
-      handler: (req, res, peer) => handleBridge(child.webServer, req, res, peer, fromOwner),
+      handler: (req, res, peer) => handleBridge(child.webServer, req, res, peer, fromOwner, desktop),
     }))
   })
 }
@@ -309,7 +310,7 @@ function remoteIsLocal(req) {
   return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1'
 }
 
-function checkSameOrigin(server, req, peer) {
+function checkSameOrigin(server, req, peer, desktop) {
   if (peer?.principal?.kind !== 'owner') {
     throw new BridgeError(403, 'forbidden', '仅本机用户可在资产中心执行此操作')
   }
@@ -325,9 +326,10 @@ function checkSameOrigin(server, req, peer) {
   const fetchSite = header(req, 'sec-fetch-site')
   // Desktop verifies dsh-app://app, strips both headers and injects its cookie.
   // The client marker identifies the transport, not the authenticated owner.
-  const desktopProxy = process.env.DSH_PROFILE === 'desktop' &&
+  const desktopProxy = desktop &&
     origin === undefined && fetchSite === undefined &&
-    header(req, 'x-local-assets-desktop') === '1' && !!header(req, 'cookie')?.trim()
+    header(req, 'x-local-assets-desktop') === '1' &&
+    /(?:^|;)\s*dsh-desktop-session=[^;\s]+/.test(header(req, 'cookie') ?? '')
   if (!desktopProxy && origin?.trim().toLowerCase() !== `${scheme}://${host}`) {
     throw new BridgeError(403, 'forbidden', '请求必须带有同源 Origin')
   }
@@ -391,9 +393,9 @@ function errorText(error) {
   return '操作失败'
 }
 
-async function handleBridge(server, req, res, peer, dispatch) {
+async function handleBridge(server, req, res, peer, dispatch, desktop) {
   try {
-    checkSameOrigin(server, req, peer)
+    checkSameOrigin(server, req, peer, desktop)
     const raw = await readBody(req)
     let body
     try {
