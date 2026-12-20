@@ -350,6 +350,16 @@ test('registration: locale namespaces and style effect are valid', () => {
   const style = document.head.children[0]
   assert.equal(style.id, 'dsh-local-assets-style')
   assert.ok(style.textContent.length > 5000)
+  // Optional theme tokens must fall back to a public token or a local definition.
+  const available = new Set([
+    'bg-base', 'bg-layer-1', 'bg-layer-2', 'bg-overlay', 'border-l1', 'border-l2',
+    'brand-primary', 'label-primary', 'label-secondary', 'state-error-primary',
+    'state-idle-primary', 'state-success-primary', 'state-warn-primary',
+  ].map(name => `--dsw-alias-${name}`))
+  for (const [, name] of style.textContent.matchAll(/(--la-[\w-]+)\s*:/g)) available.add(name)
+  for (const [, name] of style.textContent.matchAll(/var\(\s*(--[\w-]+)\s*\)/g)) {
+    assert.ok(available.has(name), `Missing theme fallback: ${name}`)
+  }
   // applying a second time must not duplicate the stylesheet
   plugin.apply(ctx)
   assert.equal(document.head.children.length, 1)
