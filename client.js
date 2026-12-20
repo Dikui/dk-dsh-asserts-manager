@@ -2317,18 +2317,26 @@
       return ctx.locale.register(LOCALE_NS, { zh: MESSAGES.zh, en: MESSAGES.en })
     }, 'dsh-local-assets: locale')
     ctx.effect(insertStyles, 'dsh-local-assets: styles')
-    ctx.slots.inject('settings.section', function () {
+    ctx.slots.inject('main', function () {
+      return ctx.slots.register({ name: 'main', key: NS }, function AssetPanel() {
+        return h('div', { className: 'la-panel' }, h(App))
+      })
+    })
+    ctx.slots.inject('sidebar.panellist', function () {
       return ctx.slots.register({
-        name: 'settings.section',
+        name: 'sidebar.panellist',
         id: NS,
-        order: 95,
+        order: 32,
         label: function () { return ctx.locale.bind(LOCALE_NS)('app.title') }
-      }, App)
+      }, function AssetIcon(props) {
+        return h(Icon, { name: 'box', size: props.size })
+      })
     })
     return {}
   }
   var STYLE_ID = 'dsh-local-assets-style'
   var STYLES = `
+.la-panel{box-sizing:border-box;width:100%;height:100%;min-height:0;min-width:0;overflow:auto;padding:24px clamp(12px,3vw,36px)}
 .la-root{--la-radius:14px;box-sizing:border-box;font-family:inherit;color:var(--dsw-alias-label-primary);font-size:14px;line-height:1.5;max-width:1040px;margin:0 auto;padding:6px 4px 56px;-webkit-font-smoothing:antialiased;text-align:left}
 .la-root *,.la-root *::before,.la-root *::after{box-sizing:border-box}
 .la-root button,.la-root input,.la-root select,.la-root textarea{font-family:inherit}

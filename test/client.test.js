@@ -301,16 +301,28 @@ const readyCatalog = (extra = {}) => Object.assign({
 }, extra)
 
 function mount(host) {
-  const section = host.sections.find((entry) => entry.meta.id === 'dsh-local-assets')
-  assert.ok(section, 'settings section registered')
-  host.runtime.render(host.React.createElement(section.Component, {}))
+  const panel = host.sections.find(({ meta }) => meta.name === 'main' && meta.key === 'dsh-local-assets')
+  assert.ok(panel, 'asset panel registered')
+  host.runtime.render(host.React.createElement(panel.Component, {}))
   return host.runtime
 }
 
 /* ------------------------------------------------------------------ */
 /* Pure helpers                                                        */
 /* ------------------------------------------------------------------ */
-test('registration: locale namespaces, style effect and settings section label are valid', () => {
+test('registration: sidebar entry opens the matching main panel outside settings', () => {
+  const host = makeHost()
+  const sidebar = host.sections.find(({ meta }) => meta.name === 'sidebar.panellist')
+  assert.equal(sidebar.meta.id, 'dsh-local-assets')
+  assert.equal(sidebar.meta.label(), '本地资产中心')
+  host.ctx.locale.setLocale('en')
+  assert.equal(sidebar.meta.label(), host.registered[sidebar.meta.id].en['app.title'])
+  assert.ok(host.sections.some(({ meta }) => meta.name === 'main' && meta.key === sidebar.meta.id))
+  assert.ok(!host.sections.some(({ meta }) => meta.name === 'settings.section'))
+  host.runtime.render(host.React.createElement(sidebar.Component, { size: 20 }))
+})
+
+test('registration: locale namespaces and style effect are valid', () => {
   const document = createFakeDocument()
   const { plugin } = loadClient({ document })
   const registrations = []
@@ -341,13 +353,6 @@ test('registration: locale namespaces, style effect and settings section label a
   // applying a second time must not duplicate the stylesheet
   plugin.apply(ctx)
   assert.equal(document.head.children.length, 1)
-  assert.equal(sections.length, 2)
-  const meta = sections[0].meta
-  assert.equal(meta.name, 'settings.section')
-  assert.equal(meta.id, 'dsh-local-assets')
-  assert.equal(typeof meta.label, 'function', 'host supports function thunk labels as used by official plugins')
-  assert.equal(meta.label(), '本地资产中心')
-  assert.equal(typeof sections[0].Component, 'function')
   // Effect teardown is clean.
   effects[1].dispose()
   assert.equal(document.head.children.length, 0)
