@@ -290,18 +290,24 @@ function header(req, name) {
   return typeof value === 'string' ? value : undefined
 }
 
-function loopbackHosts(server) {
+function requestOrigin(server, req, desktop) {
   const port = server.port
   if (!Number.isInteger(port) || port <= 0 || port > 65535) {
     throw new BridgeError(503, 'service_unavailable', '本地资产服务尚未就绪')
   }
   const scheme = typeof server.protocol === 'string' && server.protocol.replace(/:$/, '') === 'https' ? 'https' : 'http'
   const defaultPort = scheme === 'https' ? 443 : 80
-  const suffix = port === defaultPort ? '' : `:${port}`
-  return {
-    scheme,
-    hosts: new Set([`127.0.0.1${suffix}`, `localhost${suffix}`, `[::1]${suffix}`]),
+  const expectedPort = port === defaultPort ? '' : String(port)
+  const host = header(req, 'host')?.trim().toLowerCase()
+  const url = host && URL.parse(`${scheme}://${host}`)
+  if (!url || url.host !== host || url.port !== expectedPort) {
+    throw new BridgeError(403, 'forbidden', '请求 Host 无效或端口不匹配')
   }
+  // Only Desktop can omit Origin; keep that transport strictly local.
+  if (desktop && (!remoteIsLocal(req) || !['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname))) {
+    throw new BridgeError(403, 'forbidden', '桌面端仅接受本机请求')
+  }
+  return url.origin
 }
 
 function remoteIsLocal(req) {
@@ -312,15 +318,11 @@ function remoteIsLocal(req) {
 
 function checkSameOrigin(server, req, peer, desktop) {
   if (peer?.principal?.kind !== 'owner') {
-    throw new BridgeError(403, 'forbidden', '仅本机用户可在资产中心执行此操作')
+    throw new BridgeError(403, 'forbidden', '需要 DSH owner 授权')
   }
-  if (!remoteIsLocal(req)) throw new BridgeError(403, 'forbidden', '仅接受来自本机的请求')
   if (req.method !== 'POST') throw new BridgeError(405, 'method_not_allowed', '只支持 POST 请求')
 
-  const {scheme, hosts} = loopbackHosts(server)
-  const rawHost = header(req, 'host')
-  const host = rawHost?.trim().toLowerCase()
-  if (!host || !hosts.has(host)) throw new BridgeError(403, 'forbidden', '只接受本机同源页面的请求')
+  const expectedOrigin = requestOrigin(server, req, desktop)
 
   const origin = header(req, 'origin')
   const fetchSite = header(req, 'sec-fetch-site')
@@ -330,7 +332,7 @@ function checkSameOrigin(server, req, peer, desktop) {
     origin === undefined && fetchSite === undefined &&
     header(req, 'x-local-assets-desktop') === '1' &&
     /(?:^|;)\s*dsh-desktop-session=[^;\s]+/.test(header(req, 'cookie') ?? '')
-  if (!desktopProxy && origin?.trim().toLowerCase() !== `${scheme}://${host}`) {
+  if (!desktopProxy && origin?.trim().toLowerCase() !== expectedOrigin) {
     throw new BridgeError(403, 'forbidden', '请求必须带有同源 Origin')
   }
   if (fetchSite !== undefined && !['same-origin', 'none'].includes(fetchSite.trim().toLowerCase())) {

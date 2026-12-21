@@ -355,7 +355,7 @@ test('owner bridge initializes, drives Agent proposal, requires user confirmatio
   await assert.rejects(tool('asset_commit').execute({token: rejectedPlan.token}), /请在资产中心确认/)
 })
 
-test('bridge rejects non-owner peers and non-loopback or missing addresses', async t => {
+test('bridge rejects missing and non-owner peers', async t => {
   const {state} = await fixture(t)
   const payload = {action: 'catalog', input: {}}
   const cases = [
@@ -363,8 +363,7 @@ test('bridge rejects non-owner peers and non-loopback or missing addresses', asy
     {peer: undefined},
     {peer: {principal: {kind: 'agent'}}},
     {peer: {}},
-    {remoteAddress: '192.0.2.10'},
-    {remoteAddress: null},
+    {remoteAddress: '192.0.2.10', peer: {principal: {kind: 'agent'}}},
   ]
   for (const options of cases) {
     const result = await post(state, payload, options)
@@ -373,6 +372,20 @@ test('bridge rejects non-owner peers and non-loopback or missing addresses', asy
     assert.equal(result.body.error.code, 'forbidden')
     assert.equal(result.headers['access-control-allow-origin'], undefined)
   }
+})
+
+test('remote Web owners can read the catalog only from the same DSH origin', async t => {
+  const {state} = await fixture(t, 'web')
+  const remote = (host, origin = `http://${host}`, peer = OWNER) => post(state, {action: 'catalog'}, {
+    remoteAddress: '192.0.2.10', headers: {host, origin}, peer,
+  })
+  const host = `192.0.2.1:${PORT}`
+  assert.equal((await remote(host)).status, 200)
+  assert.equal((await remote(`dsh.example:${PORT}`)).status, 200)
+  assert.equal((await remote(host, undefined, null)).status, 403)
+  assert.equal((await remote(host, `http://other.example:${PORT}`)).status, 403)
+  assert.equal((await remote(`192.0.2.1:${PORT + 1}`)).status, 403)
+  assert.equal((await remote(`user@dsh.example:${PORT}`)).status, 403)
 })
 
 test('catalog accepts only the marked Desktop proxy shape when Origin is absent', async t => {
@@ -389,6 +402,8 @@ test('catalog accepts only the marked Desktop proxy shape when Origin is absent'
     headers: {...headers, ...extra}, peer,
   })
   assert.equal((await catalog()).status, 200)
+  assert.equal((await post(state, {action: 'catalog'}, {headers, remoteAddress: '192.0.2.10'})).status, 403)
+  assert.equal((await catalog({host: `dsh.example:${PORT}`})).status, 403)
   for (const extra of [{origin: 'null'}, {origin: 'https://evil.example'}, {'sec-fetch-site': 'cross-site'},
     {'sec-fetch-site': 'same-origin'}, {cookie: undefined}, {cookie: 'other=synthetic'}, {'x-local-assets-desktop': undefined},
     {'x-local-assets-request': undefined}]) {
@@ -402,7 +417,7 @@ test('catalog accepts only the marked Desktop proxy shape when Origin is absent'
   }
 })
 
-test('bridge enforces loopback Host, same-Origin, fetch metadata and local request marker', async t => {
+test('bridge enforces same-Origin, fetch metadata and local request marker', async t => {
   const {state} = await fixture(t)
   const payload = {action: 'catalog', input: {}}
   const cases = [

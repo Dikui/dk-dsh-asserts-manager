@@ -3,7 +3,7 @@
 目标见 `.scratch/asset-manager/spec.md`，操作与边界见 README。单机单写入进程，Node 24 ESM。运行时不需要外部服务器或第三方模型服务。
 
 ## 分工
-- Host 注册 `asset-manager` 和五个 `asset_*` 工具。用户入口是本机 DSH owner 的同源 POST `/local-assets/api/dispatch`，仅接收 `{action,input}`，不从客户端输入获取 actor。返回 `{ok:true,result}` 或 `{ok:false,error:{code,message}}`。
+- Host 注册 `asset-manager` 和五个 `asset_*` 工具。用户入口是 DSH owner 的同源 POST `/local-assets/api/dispatch`，仅接收 `{action,input}`，不从客户端输入获取 actor。Web 复用 DSH 身份，允许远程浏览器，Origin 必须匹配服务协议、请求 Host 和监听端口；Desktop 代理仍限本机。资产路径始终位于 DSH 主机。返回 `{ok:true,result}` 或 `{ok:false,error:{code,message}}`。
 - `createService({root,bindings={},agentLibraries=[]})` 创建串行 `dispatch(action,input={},actor='agent')`。`dispatch.close()` 卸载时关闭索引并清理临时计划。Host 配置不能被库中规则放宽。
 - `Catalog` 从库 ID 数组重建 SQLite，按 ID 定位或按条件分页；重复 ID 不参与发现。资产行是 `{meta,rel,version,health}`，rel 为相对根目录的 POSIX 路径。版本取原始 YAML 字节 SHA-256，不是内容或资产身份。
 - `load` 校验描述文件；`publish` 无版本时仅新建，有版本时仅更新元数据；新建可携带经用户预览的单个文件及其 SHA-256。原始 ZIP 由 `inspectEvidence` 检查目录。`readEntry` 只读显式入口。`atomicConfig` 以 null 表示仅首次创建，否则须匹配配置原始字节 SHA-256。
