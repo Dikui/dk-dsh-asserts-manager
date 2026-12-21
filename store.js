@@ -265,7 +265,7 @@ function validateConfig(value) {
   const checkRule = (rule, library) => {
     if (!isPlainObject(rule)) fail('STORE_VALIDATION', '规范必须是对象')
     const keys = ['instructions', 'permissions', 'required', ...(library ? ['id', 'name'] : [])].sort()
-    const optional = library ? ['level','examples','dimensions','seeds'] : ['level','tagPolicy','dedup']
+    const optional = ['level','dimensions','seeds','tagPolicy','dedup',...(library?['examples']:[])]
     const own = Object.keys(rule).filter(k=>!optional.includes(k)).sort()
     if (hasOwn(rule,'level') && !['none','discover','search','read','propose'].includes(rule.level)) fail('STORE_VALIDATION','权限档位无效')
     if (keys.length !== own.length || keys.some((key, i) => key !== own[i])) {

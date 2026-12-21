@@ -4,7 +4,7 @@
 
 ## 分工
 - Host 注册 `asset-manager` 和六个 `asset_*` 工具。用户入口是 DSH owner 的同源 POST `/local-assets/api/dispatch`，仅接收 `{action,input}`，不从客户端输入获取 actor。Web 复用 DSH 身份，允许远程浏览器，Origin 必须匹配服务协议、请求 Host 和监听端口；Desktop 代理仍限本机。资产路径始终位于 DSH 主机。返回 `{ok:true,result}` 或 `{ok:false,error:{code,message}}`。
-- `createService({root,bindings={},agentLibraries=builtinIds})` 创建串行 `dispatch(action,input={},actor='agent')`。`dispatch.close()` 卸载时关闭索引并清理临时计划。Host 配置不能被库中规则放宽；`authorize` 仅用户可调用，单独核对旧档位与规范版本，经主机配置编辑器保存。
+- `createService({root,bindings={},agentLibraries=builtinIds})` 创建串行 `dispatch(action,input={},actor='agent')`。`dispatch.close()` 卸载时关闭索引并清理临时计划。主机、全局与库授权取最高档，空主机列表不否决其他授权。全局与库的候选、查重开关按或合并，推荐维度、种子和必填字段取并集；`authorize` 仅用户可调用，单独核对旧档位与规范版本，经主机配置编辑器保存。
 - `Catalog` 从库 ID 数组重建 SQLite，按 ID 定位或按条件分页；重复 ID 不参与发现。资产行是 `{meta,rel,version,health}`，rel 为相对根目录的 POSIX 路径。版本取原始 YAML 字节 SHA-256，不是内容或资产身份。
 - `load` 校验描述文件；`publish` 无版本时仅新建，有版本时仅更新元数据；新建可携带经用户预览的单个文件及其 SHA-256。原始 ZIP 由 `inspectEvidence` 检查目录。`readEntry` 只读显式入口。`atomicConfig` 以 null 表示仅首次创建，否则须匹配配置原始字节 SHA-256。
 

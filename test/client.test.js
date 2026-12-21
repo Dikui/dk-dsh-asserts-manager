@@ -424,9 +424,8 @@ test('pure helpers: search input, required fields, permissions and API payloads'
   const lib = { id: 'ideas', required: ['tags', 'status'], permissions: { search: false, read: true, plan: false } }
   const global = { required: ['summary', 'tags'], permissions: { search: true, read: false, plan: true } }
   assert.deepEqual(h.effectiveRequired(lib, global), ['tags', 'summary', 'status'])
-  // A capability is effective only when both the global and library policy allow it.
-  assert.deepEqual(h.effectivePermissions(lib, global), { search: false, read: false, plan: false })
-  assert.deepEqual(h.effectivePermissions({ permissions: { search: true, read: true, plan: false } }, { permissions: { search: true, read: true, plan: true } }), { search: true, read: true, plan: false })
+  assert.deepEqual(h.effectivePermissions(lib, global), { search: true, read: true, plan: true })
+  assert.deepEqual(h.effectivePermissions(lib, {}), { search: true, read: true, plan: false })
   assert.deepEqual(h.missingRequiredFields(['tags', 'summary', 'status', 'notes'], { tags: [], summary: 'x', status: ' ', notes: 'ok' }), ['tags', 'status'])
   assert.deepEqual(h.diffMeta({ name: 'a', tags: ['x'], custom: { a: 1 } }, { name: 'b', tags: ['x', 'y'], custom: { a: 1 } }), [
     { key: 'name', before: 'a', after: 'b' },

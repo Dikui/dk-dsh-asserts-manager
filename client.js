@@ -47,8 +47,9 @@
       'setup.note': '你现有的文件不会被移动或修改。所有写入只发生在该专用目录内。',
       'setup.agentNote': '六个内置库默认可提案，含检索和读取正文。请在「规则与权限」管理主机授权 agentLibraries。写入始终需要你确认。',
       'access.levels': '不可见|可发现|可检索与查重|可阅读正文|可提案',
-      'access.host': '主机授权上限（本机 agentLibraries）', 'access.save': '更新主机授权',
-      'access.rule': '规则上限 · 高档包含低档', 'access.safe': '只读安全策略：必须由你确认，Agent 不可直接提交。',
+      'access.host': '主机授权（本机 agentLibraries）', 'access.save': '更新主机授权',
+      'access.rule': '规则授权 · 高档包含低档', 'access.safe': '只读安全策略：必须由你确认，Agent 不可直接提交。',
+      'access.dimensions':'推荐维度（逗号分隔）','access.seeds':'种子推荐（已有标准标签，逗号分隔）',
       'access.tree': '跨库判定顺序与易混边界 · 命中即停', 'access.compare': '对比新版推荐说明', 'access.adopt': '采用推荐说明',
       'access.vocab': '标准词表可见范围', 'access.shared': '共享名称与别名，隔离统计', 'access.strict': '按授权库严格隔离',
       'access.candidates': '允许 Agent 提议新标签', 'access.dedup': '提案前强制跨库查重',
@@ -301,7 +302,7 @@
       'create.planError': '生成提案失败：{message}',
       'rules.title': '规则与权限',
       'rules.desc': '规则决定 Agent 能发现、读取和提议哪些资产，以及哪些字段为必填项。Agent 只能遵守规则，不能修改它们。',
-      'rules.effectiveNote': '必填项取全局与库规则的并集。Agent 权限取全局、库规则和主机授权三者中的最低档。',
+      'rules.effectiveNote': '权限取全局、单库和主机中的最高档。只有三处均不可见才能隐藏该库。必填项和推荐列表合并去重，查重与候选标签任一处开启即生效。',
       'access.changed':'主机授权已保存。请核对重载后的生效档位。', 'access.open':'主机授权',
       'v.destroy':'永久删除 {n} 个标签','v.deleted':'已删除 {n} 个标签','access.limits':'推荐 3～5 个，不凑数。单次最多新增 2 个，可见标准标签不足 30 个时放宽至 4 个。',
       'rules.globalName': '全局默认',
@@ -407,8 +408,9 @@
       'setup.note': 'Your existing files are never moved or changed. All writes stay inside that dedicated directory.',
       'setup.agentNote': 'Agents can propose, search and read content in all six built-in libraries by default. Manage agentLibraries in Rules & access. Writes always require your confirmation.',
       'access.levels': 'Hidden|Discover|Search and deduplicate|Read content|Propose',
-      'access.host': 'Host limit (local agentLibraries)', 'access.save': 'Update host access',
-      'access.rule': 'Rule limit · includes lower levels', 'access.safe': 'Read-only policy: you must confirm. Agents cannot commit directly.',
+      'access.host': 'Host grant (local agentLibraries)', 'access.save': 'Update host access',
+      'access.rule': 'Rule grant · includes lower levels', 'access.safe': 'Read-only policy: you must confirm. Agents cannot commit directly.',
+      'access.dimensions':'Suggested dimensions (comma-separated)','access.seeds':'Seed suggestions (existing tags, comma-separated)',
       'access.tree': 'Classification order and boundaries · first match wins', 'access.compare': 'Compare recommended wording', 'access.adopt': 'Use recommendation',
       'access.vocab': 'Vocabulary visibility', 'access.shared': 'Share names and aliases, isolate statistics', 'access.strict': 'Isolate by authorized library',
       'access.candidates': 'Allow suggested tags', 'access.dedup': 'Require cross-library duplicate checks',
@@ -661,7 +663,7 @@
       'create.planError': 'Could not prepare proposal: {message}',
       'rules.title': 'Rules & access',
       'rules.desc': 'Rules decide which assets agents can find, read and propose changes to, and which fields are required. Agents obey rules but can never change them.',
-      'rules.effectiveNote': 'Required fields combine global and library rules. Access uses the lowest of the global, library and host levels.',
+      'rules.effectiveNote': 'The highest global, library or host grant wins. Set all three to hidden to hide a library. Required fields and suggestions combine. Either rule can enable duplicate checks or candidate tags.',
       'access.changed':'Host access saved. Check the effective level after reload.', 'access.open':'Host access',
       'v.destroy':'Permanently delete {n} tags','v.deleted':'Deleted {n} tags','access.limits':'Aim for 3–5 relevant tags. Add at most 2 new tags, or 4 when fewer than 30 are visible.',
       'rules.globalName': 'Global defaults',
@@ -846,7 +848,9 @@
     var out = {}
     var g = normalizePermissions(global && global.permissions)
     var own = normalizePermissions(lib && lib.permissions)
-    for (var i = 0; i < PERMISSION_KEYS.length; i++) out[PERMISSION_KEYS[i]] = g[PERMISSION_KEYS[i]] && own[PERMISSION_KEYS[i]]
+    out.plan = g.plan || own.plan
+    out.read = out.plan || g.read || own.read
+    out.search = out.read || g.search || own.search
     return out
   }
   function libraryName(lib) {
@@ -1753,7 +1757,9 @@
           var tone = LIBRARY_TONES[lib.id] || 'neutral'
           var builtin = BUILTIN_LIBRARIES.indexOf(lib.id) >= 0
           var req = effectiveRequired(lib, global)
-          var effective = levels[Math.min.apply(null,[global.level,lib.level,(catalog.hostLevels || {})[lib.id]].map(function(k){return levels.indexOf(k)}))]
+          var effective = levels[Math.max(0,levels.indexOf(global.level),levels.indexOf(lib.level),levels.indexOf((catalog.hostLevels || {})[lib.id]))]
+          var dimensions = normalizeTags((global.dimensions || []).concat(lib.dimensions || []))
+          var seeds = normalizeTags((global.seeds || []).concat(lib.seeds || []))
           return h('article', { className: 'la-rule-card', key: lib.id },
             h('div', { className: 'la-rule-head' },
               h('div', { className: 'la-rule-title-wrap' },
@@ -1764,7 +1770,8 @@
               h(Button, { size: 'sm', icon: 'edit', onClick: function () { props.onEdit(lib) } }, t('rules.edit'))),
             h('div', { className: 'la-rule-body' },
               h('p', { className: 'la-rule-instructions' + (lib.instructions ? '' : ' la-muted') }, lib.instructions || t('rules.instructionsEmpty')),
-              lib.dimensions ? h('p',{className:'la-form-help'},joinList(lib.dimensions)) : null,
+              dimensions.length ? h('p',{className:'la-form-help'},joinList(dimensions)) : null,
+              seeds.length ? h('p',{className:'la-form-help'},joinList(seeds)) : null,
               h(Button,{size:'sm',onClick:function(){props.onGrant(lib)}},t('access.open')+' · '+levelText((catalog.hostLevels||{})[lib.id])),
               h('div', { className: 'la-rule-row la-rule-row-split' },
                 h('div', null, h('span', { className: 'la-rule-label' }, t('rules.effective'), ' · ', t('rules.required')), h('div', { className: 'la-rule-value' }, h(RequiredList, { required: req }))),
@@ -2177,7 +2184,8 @@
           name: base.name || '',
           instructions: base.instructions || '',
           required: normalizeRequired(base.required),
-          level:base.level||'propose',tagPolicy:base.tagPolicy,dedup:base.dedup,
+          level:base.level||'propose',tagPolicy:base.tagPolicy||{allowCandidateTags:false},dedup:base.dedup||{enabled:false},
+          dimensions:(base.dimensions||[]).join(', '),seeds:(base.seeds||[]).join(', '),
           permissions: isGlobal ? normalizePermissions(base.permissions) : (isNew ? { search: true, read: true, plan: true } : normalizePermissions(base.permissions))
         }
       })
@@ -2216,7 +2224,8 @@
         var payload = isGlobal ? buildGlobalPayload(form, props.catalog.configVersion) : buildLibraryPayload(Object.assign({}, form, { id: trimStr(form.id) }), props.catalog.configVersion)
         var rule=payload.global||payload.library
         rule.level=form.level;delete rule.permissions
-        if(isGlobal){rule.tagPolicy=form.tagPolicy;rule.dedup=form.dedup}
+        rule.tagPolicy=form.tagPolicy;rule.dedup=form.dedup
+        ;['dimensions','seeds'].forEach(function(k){rule[k]=normalizeTags(form[k].split(/[,，、]/))})
         setBusy(true)
         try {
           await dispatch('configure', payload)
@@ -2254,10 +2263,12 @@
           h('h3', { className: 'la-form-title' }, t('rules.permissions')),
           h('p',{className:'la-form-help'},t('access.safe')),
           levelSelect(t('access.rule'),form.level,function(k){set('level',k)}),
-          isGlobal&&form.tagPolicy?h('div',{className:'la-form-section'},
-            h('label',null,t('access.vocab'),h('select',{className:'la-select',value:form.tagPolicy.visibility,onChange:function(e){set('tagPolicy',Object.assign({},form.tagPolicy,{visibility:e.target.value}))}},h('option',{value:'shared_vocabulary_isolated_stats'},t('access.shared')),h('option',{value:'strict_per_library'},t('access.strict')))),
+          h('p',{className:'la-form-help'},t('rules.effectiveNote')),
+          ['dimensions','seeds'].map(function(k){return h('label',{key:k},t('access.'+k),h('input',{className:'la-input',value:form[k],onChange:function(e){set(k,e.target.value)}}))}),
+          h('div',{className:'la-form-section'},
+            isGlobal&&h('label',null,t('access.vocab'),h('select',{className:'la-select',value:form.tagPolicy.visibility,onChange:function(e){set('tagPolicy',Object.assign({},form.tagPolicy,{visibility:e.target.value}))}},h('option',{value:'shared_vocabulary_isolated_stats'},t('access.shared')),h('option',{value:'strict_per_library'},t('access.strict')))),
             h(Switch,{id:'la-candidates',label:t('access.candidates'),checked:form.tagPolicy.allowCandidateTags,onChange:function(v){set('tagPolicy',Object.assign({},form.tagPolicy,{allowCandidateTags:v}))}}),
-            h(Switch,{id:'la-dedup',label:t('access.dedup'),checked:form.dedup.enabled,onChange:function(v){set('dedup',{enabled:v})}})):null),
+            h(Switch,{id:'la-dedup',label:t('access.dedup'),checked:form.dedup.enabled,onChange:function(v){set('dedup',{enabled:v})}}))),
         h('p', { className: 'la-form-note' }, h(Icon, { name: 'info', size: 14 }), h('span', null, isGlobal ? t('rules.globalDesc') : t(isNew ? 'rules.addDesc' : 'rules.editDesc'))))
       var title = isGlobal ? t('rules.editGlobalTitle') : (isNew ? t('rules.addTitle') : t('rules.editLibraryTitle'))
       var subtitle = isGlobal ? t('rules.globalDesc') : (isNew ? t('rules.addDesc') : t('rules.editDesc'))

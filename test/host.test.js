@@ -184,7 +184,7 @@ test('owner bridge initializes, drives Agent proposal, requires user confirmatio
 
   const agentCatalog = await tool('asset_catalog').execute({})
   assert.equal(agentCatalog.configured, true)
-  assert.deepEqual(agentCatalog.libraries.map(library => library.id).sort(), ['experience', 'ideas'])
+  assert.deepEqual(agentCatalog.libraries.map(library => library.id).sort(), [...DEFAULT_IDS].sort())
   assert.equal(agentCatalog.configVersion, undefined)
 
   const plan = await tool('asset_plan').execute({

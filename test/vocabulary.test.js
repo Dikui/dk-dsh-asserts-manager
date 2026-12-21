@@ -33,7 +33,11 @@ async function start(t,grants=builtinIds){
     const {token}=await owner('plan',{op:'create',patch:{library,name,tags}})
     return owner('commit',{token})
   }
-  return {root,settings,agent,owner,change,config,search,propose,add}
+  async function clearRules(){
+    await config({level:'none'})
+    for(const lib of settings.libraries)await owner('configure',{configVersion:(await owner('catalog')).configVersion,library:{...lib,level:'none'}})
+  }
+  return {root,settings,agent,owner,change,config,search,propose,add,clearRules}
 }
 const candidates=(...names)=>names.map(name=>({name,reason:'预计多个工程会复用'}))
 
@@ -68,7 +72,8 @@ test('A1: 35 seed tags and 12 alias groups load once; deleted presets stay delet
 })
 
 test('A2: five monotonically increasing access levels filter assets, tags and statistics',async t=>{
-  const {agent,add,change}=await start(t,Object.fromEntries(['market','ideas','materials','experience','tools'].map((id,i)=>[id,levels[i]])))
+  const {agent,add,change,clearRules}=await start(t,Object.fromEntries(['market','ideas','materials','experience','tools'].map((id,i)=>[id,levels[i]])))
+  await clearRules()
   const secret=await add('market','不可见标题',['AI','私有词','普通词'])
   await add('ideas','仅发现标题',['AI']);const publicRow=await add('materials','可查',['AI'])
   const read=await add('experience','可读',['排障'])
@@ -86,7 +91,8 @@ test('A2: five monotonically increasing access levels filter assets, tags and st
 })
 
 test('A2: strict collision stays a candidate for Agent and silently resolves for owner only',async t=>{
-  const {agent,owner,propose,add,config,change}=await start(t,['tools'])
+  const {agent,owner,propose,add,config,change,clearRules}=await start(t,['tools'])
+  await clearRules()
   await add('market','未公开',['未公开标准']);await change({op:'aliases',name:'未公开标准',aliases:['碰撞词']})
   await config({tagPolicy:{visibility:'strict_per_library'}})
   assert.doesNotMatch(JSON.stringify(await agent('tags',{includeStats:true})),/未公开标准|碰撞词/)
@@ -106,15 +112,33 @@ test('A2: strict collision stays a candidate for Agent and silently resolves for
   assert.deepEqual((await agent('read',{id:r.id})).meta.tags,['脚本'])
 })
 
-test('A2: declared empty grants stay closed; concept matches precede tag-only hits',async t=>{
-  const {root,agent,add}=await start(t)
+test('A2: empty host grants do not veto rules; all three none deny access',async t=>{
+  const {agent,add,clearRules,config,propose}=await start(t,[])
+  assert.equal((await agent('catalog')).libraries.length,6)
   await add('ideas','只共享标签',['AI'])
   const exact=await add('tools','排查并发写锁',['脚本'])
   const hits=await agent('search',{groups:['并发 写锁','数据库'],tags:['人工智能'],limit:1})
   assert.equal(hits.total,2);assert.equal(hits.items[0].meta.id,exact.id)
-  const denied=createService({root,agentLibraries:[]});t.after(()=>denied.close())
-  assert.deepEqual((await denied('catalog')).libraries,[])
-  await assert.rejects(denied('tags',{includeStats:true}));await assert.rejects(denied('search'))
+  await clearRules()
+  assert.deepEqual((await agent('catalog')).libraries,[])
+  await assert.rejects(agent('tags',{includeStats:true}));await assert.rejects(agent('search'))
+  await config({level:'propose'})
+  assert.equal((await agent('catalog')).libraries.filter(l=>l.level==='propose').length,6)
+  const {token}=await propose()
+  await assert.rejects(agent('commit',{token}),/确认/)
+})
+
+test('library-only grant, tag suggestions and switches combine with global rules',async t=>{
+  const {agent,owner,config,clearRules,propose}=await start(t,[])
+  await clearRules()
+  await config({dimensions:['领域','平台'],seeds:['AI','CLI'],tagPolicy:{allowCandidateTags:false},dedup:{enabled:false}})
+  const c=await owner('catalog'),tools=c.libraries.find(l=>l.id==='tools')
+  await owner('configure',{configVersion:c.configVersion,library:{...tools,level:'propose',tagPolicy:{allowCandidateTags:true},dedup:{enabled:true}}})
+  const {libraries}=await agent('catalog');assert.equal(libraries.length,1)
+  assert.deepEqual(libraries[0].dimensions,['领域','平台','功能','用途'])
+  assert.deepEqual(libraries[0].seeds,['AI','CLI',...tools.seeds.filter(x=>x!=='CLI')])
+  await assert.rejects(agent('plan',{op:'create',library:'tools',patch:{name:'测试'}}),/dedupToken/)
+  assert.equal((await propose({candidateTags:candidates('新技术')})).candidateTags.length,1)
 })
 
 test('A3: NFKC, spaces, aliases in either list, hallucinations and similar-name warnings',async t=>{

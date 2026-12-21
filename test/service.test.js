@@ -21,7 +21,7 @@ async function propose(d){
   const {dedupToken}=await d('search',{groups:['演示','工具'],tags:idea.tags})
   return d('plan',{op:'create',patch:idea,dedupToken})
 }
-test('owner catalog adds insights once without changing existing rules or agent access',async t=>{
+test('owner catalog adds insights once and global access covers the new library',async t=>{
   const {root,u,d,add,catalog}=await setup(t)
   const file=join(root,'.system','catalog.json'), config=JSON.parse(await readFile(file,'utf8'))
   config.libraries=config.libraries.filter(l=>l.id!=='insights')
@@ -40,7 +40,7 @@ test('owner catalog adds insights once without changing existing rules or agent 
   assert.equal((await u('catalog')).libraries.at(-1).instructions,'自定义认知规则')
   await add({library:'insights',name:'讨论记录',tags:['团队']})
   assert.equal((await u('search',{library:'insights'})).total,1)
-  assert.equal((await d('search',{})).total,0)
+  assert.equal((await d('search',{})).total,1)
 })
 test('a failed post-publication index write gives a receipt and can be rebuilt without duplicating the asset',async t=>{
   const {u}=await setup(t)
@@ -86,14 +86,15 @@ test('concurrent plans do not overwrite each other; fields omitted are preserved
   const row=await u('read',{id});assert.equal(row.meta.summary,'A');assert.equal(row.meta.notes,idea.notes)
   await u('commit',await u('plan',{op:'update',id,version:row.version,patch:{notes:''}}));assert.equal((await u('read',{id})).meta.notes,'')
 })
-test('policy revisions expire pending plans; global limits cannot be relaxed',async t=>{
+test('policy revisions expire pending plans; library grants can exceed global access',async t=>{
   const {u,d,catalog}=await setup(t);const p=await propose(d)
   const global={...catalog.global,required:['source'],level:'search'}
   await u('configure',{global,configVersion:catalog.configVersion});await assert.rejects(u('commit',p))
-  await assert.rejects(d('plan',{op:'create',patch:idea}));await assert.rejects(u('plan',{op:'create',patch:{...idea,lifecycle:'active'}}))
+  await assert.rejects(d('plan',{op:'create',patch:idea}),/dedupToken/);await propose(d)
+  await assert.rejects(u('plan',{op:'create',patch:{...idea,lifecycle:'active'}}))
   await assert.rejects(u('configure',{global,configVersion:catalog.configVersion}))
   const next=await u('catalog');await u('configure',{library:{...next.libraries[0],id:'cases',name:'案例'},configVersion:next.configVersion})
-  assert.equal((await u('catalog')).libraries.length,next.libraries.length+1);assert.equal((await d('catalog')).libraries.length,2)
+  assert.equal((await u('catalog')).libraries.length,next.libraries.length+1);assert.equal((await d('catalog')).libraries.find(l=>l.id==='cases').level,'propose')
 })
 test('logs with missing attachments stay partial and restricted even on explicit read',async t=>{
   const {u,d,add,base,root}=await setup(t);const sourceFile=join(base,'session.zip')
