@@ -679,11 +679,11 @@ test('detail: an experience draft without evidence hides promote and explains ho
   } finally { mock.restore() }
 })
 
-test('older catalogs offer a prefilled Insights form without saving automatically', async () => {
+test('rules show Insights as a built-in library without a setup button', async () => {
   const host = makeHost()
-  const insightsPreset = { id: 'insights', name: '认知库', instructions: '团队讨论' }
+  const insights = { id: 'insights', name: '认知库', instructions: '团队讨论' }
   const mock = installFetch(body => {
-    if (body.action === 'catalog') return { ok: true, result: readyCatalog({ insightsPreset }) }
+    if (body.action === 'catalog') return { ok: true, result: readyCatalog({ libraries: [insights] }) }
     if (body.action === 'search') return { ok: true, result: { items: [], total: 0 } }
     throw new Error('unexpected action ' + body.action)
   })
@@ -692,10 +692,8 @@ test('older catalogs offer a prefilled Insights form without saving automaticall
     await settle(rt)
     findHost(rt.node, n => n.props.id === 'la-tab-rules').props.onClick()
     rt.flush()
-    findButton(rt.node, '添加认知库').props.onClick()
-    rt.flush()
-    assert.equal(findHost(rt.node, n => n.type === 'input' && n.props.id === 'la-r-id').props.value, 'insights')
-    assert.ok(findHost(rt.node, n => n.type === 'textarea' && n.props.value === '团队讨论'))
+    assert.match(textOf(rt.node), /认知库.*内置库.*团队讨论/s)
+    assert.doesNotMatch(textOf(rt.node), /添加认知库/)
     rt.dispose()
   } finally { mock.restore() }
 })

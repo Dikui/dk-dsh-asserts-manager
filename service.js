@@ -96,7 +96,17 @@ export function createService({root,bindings={},agentLibraries=[]}={}){
       await atomicConfig(root,defaults,null)
       for(const l of defaults.libraries)await directory(join(root,l.id),true)
     }
-    const {c,revision}=await readConfig(root)
+    let {c,revision}=await readConfig(root)
+    if(user && action==='catalog' && !c.libraries.some(l=>l.id===insights.id)){
+      await directory(join(root,insights.id),true)
+      c.libraries.push(structuredClone(insights))
+      try{revision=await atomicConfig(root,c,revision)}catch(error){
+        if(error.code!=='STORE_CONFLICT')throw error
+        ;({c,revision}=await readConfig(root))
+        if(!c.libraries.some(l=>l.id===insights.id))throw error
+      }
+      pending.clear()
+    }
     const effective=c.libraries.map(l=>({...l,required:[...new Set([...c.global.required,...l.required])],
       permissions:Object.fromEntries(actions.map(k=>[k,c.global.permissions[k]&&l.permissions[k]]))}))
     const allowed=effective.filter(l=>user || (agentLibraries.includes(l.id)&&l.permissions.search))
@@ -120,8 +130,7 @@ export function createService({root,bindings={},agentLibraries=[]}={}){
     }
     if(action==='commit')check(user,'请在资产中心确认后再查询回执')
     if(indexedRevision!==revision||action==='commit')await refresh(c,revision)
-    if(action==='catalog')return {configured:true,global:c.global,libraries:c.libraries,bindingKeys:Object.keys(bindings),configVersion:revision,issues,pending:[...pending.values()].map(p=>p.view),
-      ...(!ids.includes(insights.id) && {insightsPreset:structuredClone(insights)})}
+    if(action==='catalog')return {configured:true,global:c.global,libraries:c.libraries,bindingKeys:Object.keys(bindings),configVersion:revision,issues,pending:[...pending.values()].map(p=>p.view)}
     if(action==='search'){
       const {q,library,tags,status,source,category,lifecycle,offset}=input
       const result=catalog.search({q,library,tags,status,source,category,lifecycle,offset,limit:Math.min(user?100:20,Math.max(1,Number(input.limit)||20)),discoveryOnly:!user,allowedLibraries:ids})

@@ -106,7 +106,6 @@
       'lib.ideas': '灵感库',
       'lib.market': '市场库',
       'lib.insights': '认知库',
-      'rules.addInsights': '添加认知库',
       'op.create': '新建资产',
       'op.update': '编辑描述',
       'op.archive': '归档',
@@ -455,7 +454,6 @@
       'lib.ideas': 'Ideas',
       'lib.market': 'Market',
       'lib.insights': 'Insights',
-      'rules.addInsights': 'Add Insights library',
       'op.create': 'Create asset',
       'op.update': 'Edit description',
       'op.archive': 'Archive',
@@ -1702,8 +1700,7 @@
       return h('section', { className: 'la-tab-panel', role: 'tabpanel', id: 'la-panel-rules', 'aria-labelledby': 'la-tab-rules', tabIndex: -1 },
         h('div', { className: 'la-section-head' },
           h('p', { className: 'la-section-desc' }, t('rules.desc')),
-          catalog.insightsPreset ? h(Button, { icon: 'book', variant: 'secondary', onClick: function () { props.onAdd(catalog.insightsPreset) } }, t('rules.addInsights')) : null,
-          h(Button, { icon: 'plus', variant: 'secondary', onClick: function () { props.onAdd(null) } }, t('rules.addLibrary'))),
+          h(Button, { icon: 'plus', variant: 'secondary', onClick: props.onAdd }, t('rules.addLibrary'))),
         h('div', { className: 'la-rules-notes' },
           h('p', null, h(Icon, { name: 'info', size: 15 }), h('span', null, t('rules.effectiveNote'))),
           h('p', null, h(Icon, { name: 'alertTriangle', size: 15 }), h('span', null, t('rules.invalidatedNote')))),
@@ -2048,7 +2045,7 @@
       var base = isGlobal ? (props.catalog.global || {}) : (props.lib || {})
       var [form, setForm] = useState(function () {
         return {
-          id: base.id || '',
+          id: isNew ? '' : (base.id || ''),
           name: base.name || '',
           instructions: base.instructions || '',
           required: normalizeRequired(base.required),
@@ -2273,7 +2270,7 @@
       } else if (tab === 'proposals') {
         panel = h(ProposalsTab, { catalog: catalog, refreshBusy: refreshing, onRefresh: reload, onOpen: function (p) { setProposal(p) } })
       } else if (tab === 'rules') {
-        panel = h(RulesTab, { catalog: catalog, onEdit: function (lib) { setRuleState({ kind: lib ? 'edit' : 'global', lib: lib }) }, onAdd: function (lib) { setRuleState({ kind: 'add', lib: lib }) } })
+        panel = h(RulesTab, { catalog: catalog, onEdit: function (lib) { setRuleState({ kind: lib ? 'edit' : 'global', lib: lib }) }, onAdd: function () { setRuleState({ kind: 'add', lib: null }) } })
       } else {
         panel = h(HealthTab, { catalog: catalog, onRefresh: reload, onToast: pushToast })
       }

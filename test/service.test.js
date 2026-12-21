@@ -17,17 +17,22 @@ async function setup(t){
   return {u,d,root,base,catalog,add}
 }
 const idea={library:'ideas',name:'演示工具',tags:['视频','电商'],notes:'保持原值'}
-test('older catalogs opt into insights without changing agent access',async t=>{
+test('owner catalog adds insights once without changing existing rules or agent access',async t=>{
   const {root,u,d,add,catalog}=await setup(t)
   const file=join(root,'.system','catalog.json'), config=JSON.parse(await readFile(file,'utf8'))
   config.libraries=config.libraries.filter(l=>l.id!=='insights')
+  config.libraries[0].instructions='保留已有规则'
+  config.libraries[0].permissions.plan=false
+  await rename(join(root,'insights'),join(root,'unused'))
   await writeFile(file,JSON.stringify(config))
-  const old=await u('catalog')
-  assert.deepEqual(old.libraries,config.libraries)
-  assert.deepEqual(old.insightsPreset,catalog.libraries.find(l=>l.id==='insights'))
-  assert.match(old.insightsPreset.instructions,/头脑风暴/)
-  await u('configure',{configVersion:old.configVersion,library:old.insightsPreset})
-  assert.equal((await u('catalog')).insightsPreset,undefined)
+  await d('catalog')
+  assert.deepEqual(JSON.parse(await readFile(file,'utf8')),config)
+  const upgraded=await u('catalog')
+  assert.deepEqual(upgraded.libraries,[...config.libraries,catalog.libraries.find(l=>l.id==='insights')])
+  assert.deepEqual(JSON.parse(await readFile(file,'utf8')).libraries,upgraded.libraries)
+  assert.equal((await u('catalog')).configVersion,upgraded.configVersion)
+  await u('configure',{configVersion:upgraded.configVersion,library:{...upgraded.libraries.at(-1),instructions:'自定义认知规则'}})
+  assert.equal((await u('catalog')).libraries.at(-1).instructions,'自定义认知规则')
   await add({library:'insights',name:'讨论记录',tags:['团队']})
   assert.equal((await u('search',{library:'insights'})).total,1)
   assert.equal((await d('search',{})).total,0)
