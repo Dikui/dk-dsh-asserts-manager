@@ -679,6 +679,27 @@ test('detail: an experience draft without evidence hides promote and explains ho
   } finally { mock.restore() }
 })
 
+test('older catalogs offer a prefilled Insights form without saving automatically', async () => {
+  const host = makeHost()
+  const insightsPreset = { id: 'insights', name: '认知库', instructions: '团队讨论' }
+  const mock = installFetch(body => {
+    if (body.action === 'catalog') return { ok: true, result: readyCatalog({ insightsPreset }) }
+    if (body.action === 'search') return { ok: true, result: { items: [], total: 0 } }
+    throw new Error('unexpected action ' + body.action)
+  })
+  try {
+    const rt = mount(host)
+    await settle(rt)
+    findHost(rt.node, n => n.props.id === 'la-tab-rules').props.onClick()
+    rt.flush()
+    findButton(rt.node, '添加认知库').props.onClick()
+    rt.flush()
+    assert.equal(findHost(rt.node, n => n.type === 'input' && n.props.id === 'la-r-id').props.value, 'insights')
+    assert.ok(findHost(rt.node, n => n.type === 'textarea' && n.props.value === '团队讨论'))
+    rt.dispose()
+  } finally { mock.restore() }
+})
+
 test('create modal: quick note defaults to the ideas library and confirm is not autofocus', async () => {
   const host = makeHost()
   const mock = installFetch((body) => {

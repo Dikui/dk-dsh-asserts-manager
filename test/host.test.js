@@ -285,7 +285,7 @@ test('owner bridge initializes, drives Agent proposal, requires user confirmatio
   assert.equal(initial.headers['content-length'], String(Buffer.byteLength(initial.raw)))
   assert.equal(initial.body.ok, true)
   assert.equal(initial.body.result.configured, true)
-  assert.deepEqual(initial.body.result.libraries.map(library => library.id).sort(), ['experience', 'ideas', 'market', 'materials', 'tools'])
+  assert.deepEqual(initial.body.result.libraries.map(library => library.id).sort(), ['experience', 'ideas', 'insights', 'market', 'materials', 'tools'])
   assert.match(initial.body.result.configVersion, /^[0-9a-f]{64}$/)
   assert.deepEqual(initial.body.result.pending, [])
 

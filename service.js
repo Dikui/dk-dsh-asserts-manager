@@ -8,9 +8,10 @@ import {load,publish,atomicConfig,readEntry} from './store.js'
 const fields=['tags','summary','status','source','notes']
 const actions=['search','read','plan']
 const flags={search:true,read:true,plan:true}
+const insights={id:'insights',name:'认知库',instructions:'收录个人理解、观点、思维模型、团队讨论与头脑风暴记录。以未来行动为主的创意归灵感库，以实践结果为主的复盘归经验库。',required:[],permissions:flags}
 const preset={experience:'经验库',tools:'工具库',materials:'素材库',ideas:'灵感库',market:'市场库'}
 const defaults={schema_version:1,global:{instructions:'',required:[],permissions:flags},
-  libraries:Object.entries(preset).map(([id,name])=>({id,name,instructions:'',required:[],permissions:flags}))}
+  libraries:[...Object.entries(preset).map(([id,name])=>({id,name,instructions:'',required:[],permissions:flags})),insights]}
 const digest=b=>createHash('sha256').update(b).digest('hex')
 const check=(ok,msg='参数不合法')=>{if(!ok) throw Error(msg)}
 const slug=s=>typeof s==='string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(s) && s.length<=80
@@ -119,7 +120,8 @@ export function createService({root,bindings={},agentLibraries=[]}={}){
     }
     if(action==='commit')check(user,'请在资产中心确认后再查询回执')
     if(indexedRevision!==revision||action==='commit')await refresh(c,revision)
-    if(action==='catalog')return {configured:true,global:c.global,libraries:c.libraries,bindingKeys:Object.keys(bindings),configVersion:revision,issues,pending:[...pending.values()].map(p=>p.view)}
+    if(action==='catalog')return {configured:true,global:c.global,libraries:c.libraries,bindingKeys:Object.keys(bindings),configVersion:revision,issues,pending:[...pending.values()].map(p=>p.view),
+      ...(!ids.includes(insights.id) && {insightsPreset:structuredClone(insights)})}
     if(action==='search'){
       const {q,library,tags,status,source,category,lifecycle,offset}=input
       const result=catalog.search({q,library,tags,status,source,category,lifecycle,offset,limit:Math.min(user?100:20,Math.max(1,Number(input.limit)||20)),discoveryOnly:!user,allowedLibraries:ids})

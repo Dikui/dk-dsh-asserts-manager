@@ -6,7 +6,7 @@
   var LOCALE_NS = 'dsh-local-assets'
   var BRIDGE_URL = '/local-assets/api/dispatch'
   var PAGE_SIZE = 20
-  var BUILTIN_LIBRARIES = ['experience', 'tools', 'materials', 'ideas', 'market']
+  var BUILTIN_LIBRARIES = ['experience', 'tools', 'materials', 'ideas', 'market', 'insights']
   var REQUIRED_FIELDS = ['tags', 'summary', 'status', 'source', 'notes']
   var PERMISSION_KEYS = ['search', 'read', 'plan']
   var SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
@@ -105,6 +105,8 @@
       'lib.materials': '素材库',
       'lib.ideas': '灵感库',
       'lib.market': '市场库',
+      'lib.insights': '认知库',
+      'rules.addInsights': '添加认知库',
       'op.create': '新建资产',
       'op.update': '编辑描述',
       'op.archive': '归档',
@@ -452,6 +454,8 @@
       'lib.materials': 'Materials',
       'lib.ideas': 'Ideas',
       'lib.market': 'Market',
+      'lib.insights': 'Insights',
+      'rules.addInsights': 'Add Insights library',
       'op.create': 'Create asset',
       'op.update': 'Edit description',
       'op.archive': 'Archive',
@@ -1072,6 +1076,7 @@
     eye: ['M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12Z', 'M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6Z'],
     wrench: ['M20 7l-4 4-3-3 4-4a5 5 0 0 0-6 6l-7 7a2 2 0 1 0 3 3l7-7a5 5 0 0 0 6-6Z'],
     box: ['m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z', 'm4 7.5 8 4.5 8-4.5', 'M12 12v9'],
+    book: ['M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14'],
     lightbulb: ['M9 18h6', 'M10 21h4', 'M12 3a6 6 0 0 0-3.5 10.9c.6.4.9 1 .9 1.7V16h5.2v-.4c0-.7.3-1.3.9-1.7A6 6 0 0 0 12 3Z'],
     store: ['M4 9v11h16V9', 'M3 9l2-5h14l2 5a3 3 0 0 1-6 0 3 3 0 0 1-6 0 3 3 0 0 1-6 0Z'],
     fileText: ['M6 3h8l4 4v14H6z', 'M14 3v4h4', 'M9 12h6', 'M9 16h6'],
@@ -1080,8 +1085,8 @@
     checkCircle: ['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18Z', 'm8 12 3 3 5-6'],
     sparkles: ['M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3Z', 'M19 15l.8 2.2L22 18l-2.2.8L19 21l-.8-2.2L16 18l2.2-.8L19 15Z']
   }
-  var LIBRARY_ICONS = { experience: 'lightbulb', tools: 'wrench', materials: 'box', ideas: 'sparkles', market: 'store' }
-  var LIBRARY_TONES = { experience: 'violet', tools: 'blue', materials: 'amber', ideas: 'green', market: 'rose' }
+  var LIBRARY_ICONS = { experience: 'lightbulb', tools: 'wrench', materials: 'box', ideas: 'sparkles', market: 'store', insights: 'book' }
+  var LIBRARY_TONES = { experience: 'violet', tools: 'blue', materials: 'amber', ideas: 'green', market: 'rose', insights: 'violet' }
   var FIELD_KEYS = ['name', 'library', 'lifecycle', 'tags', 'summary', 'status', 'source', 'notes', 'storage', 'entry', 'evidence', 'custom', 'relations', 'kind', 'id', 'created_at', 'updated_at', 'schema_version']
   var LIFECYCLE_TONES = { inbox: 'amber', active: 'green', archived: 'neutral' }
   var OP_ICONS = { create: 'plus', update: 'edit', archive: 'archive', restore: 'inbox', promote: 'arrowUp' }
@@ -1119,7 +1124,10 @@
       } catch (_) { return String(value) }
     }
     function formatError(err) { return (err && err.message) || t('common.unknown') }
-    function libLabel(lib) { return lib && BUILTIN_LIBRARIES.indexOf(lib.id) >= 0 ? t('lib.' + lib.id) : (lib && lib.name) || '—' }
+    function libLabel(lib) {
+      if (lib && lib.id === 'insights' && lib.name && lib.name !== '认知库') return lib.name
+      return lib && BUILTIN_LIBRARIES.indexOf(lib.id) >= 0 ? t('lib.' + lib.id) : (lib && lib.name) || '—'
+    }
     function fieldLabel(key) { return FIELD_KEYS.indexOf(key) >= 0 ? t('field.' + key) : key }
 
     function Icon(props) {
@@ -1694,7 +1702,8 @@
       return h('section', { className: 'la-tab-panel', role: 'tabpanel', id: 'la-panel-rules', 'aria-labelledby': 'la-tab-rules', tabIndex: -1 },
         h('div', { className: 'la-section-head' },
           h('p', { className: 'la-section-desc' }, t('rules.desc')),
-          h(Button, { icon: 'plus', variant: 'secondary', onClick: props.onAdd }, t('rules.addLibrary'))),
+          catalog.insightsPreset ? h(Button, { icon: 'book', variant: 'secondary', onClick: function () { props.onAdd(catalog.insightsPreset) } }, t('rules.addInsights')) : null,
+          h(Button, { icon: 'plus', variant: 'secondary', onClick: function () { props.onAdd(null) } }, t('rules.addLibrary'))),
         h('div', { className: 'la-rules-notes' },
           h('p', null, h(Icon, { name: 'info', size: 15 }), h('span', null, t('rules.effectiveNote'))),
           h('p', null, h(Icon, { name: 'alertTriangle', size: 15 }), h('span', null, t('rules.invalidatedNote')))),
@@ -2039,7 +2048,7 @@
       var base = isGlobal ? (props.catalog.global || {}) : (props.lib || {})
       var [form, setForm] = useState(function () {
         return {
-          id: isNew ? '' : (base.id || ''),
+          id: base.id || '',
           name: base.name || '',
           instructions: base.instructions || '',
           required: normalizeRequired(base.required),
@@ -2264,7 +2273,7 @@
       } else if (tab === 'proposals') {
         panel = h(ProposalsTab, { catalog: catalog, refreshBusy: refreshing, onRefresh: reload, onOpen: function (p) { setProposal(p) } })
       } else if (tab === 'rules') {
-        panel = h(RulesTab, { catalog: catalog, onEdit: function (lib) { setRuleState({ kind: lib ? 'edit' : 'global', lib: lib }) }, onAdd: function () { setRuleState({ kind: 'add', lib: null }) } })
+        panel = h(RulesTab, { catalog: catalog, onEdit: function (lib) { setRuleState({ kind: lib ? 'edit' : 'global', lib: lib }) }, onAdd: function (lib) { setRuleState({ kind: 'add', lib: lib }) } })
       } else {
         panel = h(HealthTab, { catalog: catalog, onRefresh: reload, onToast: pushToast })
       }
