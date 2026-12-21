@@ -264,8 +264,8 @@ function validateConfig(value) {
   const ids = new Set()
   const checkRule = (rule, library) => {
     if (!isPlainObject(rule)) fail('STORE_VALIDATION', '规范必须是对象')
-    const keys = ['instructions', 'permissions', 'required', ...(library ? ['id', 'name'] : [])].sort()
-    const optional = ['level','dimensions','seeds','tagPolicy','dedup',...(library?['examples']:[])]
+    const keys = ['instructions', 'required', ...(library ? ['id', 'name'] : [])].sort()
+    const optional = ['permissions','level','dimensions','seeds','tagPolicy','dedup',...(library?['examples']:[])]
     const own = Object.keys(rule).filter(k=>!optional.includes(k)).sort()
     if (hasOwn(rule,'level') && !['none','discover','search','read','propose'].includes(rule.level)) fail('STORE_VALIDATION','权限档位无效')
     if (keys.length !== own.length || keys.some((key, i) => key !== own[i])) {
@@ -277,8 +277,8 @@ function validateConfig(value) {
         rule.required.some(key => !REQUIRED_VALUES.has(key))) {
       fail('STORE_VALIDATION', 'required 必须是允许字段的不重复子集')
     }
-    if (!isPlainObject(rule.permissions) || Object.keys(rule.permissions).length !== PERMISSIONS.length ||
-        PERMISSIONS.some(key => !hasOwn(rule.permissions, key) || typeof rule.permissions[key] !== 'boolean')) {
+    if (hasOwn(rule,'permissions') && (!isPlainObject(rule.permissions) || Object.keys(rule.permissions).length !== PERMISSIONS.length ||
+        PERMISSIONS.some(key => !hasOwn(rule.permissions, key) || typeof rule.permissions[key] !== 'boolean'))) {
       fail('STORE_VALIDATION', 'permissions 必须明确包含 search/read/plan 布尔值')
     }
     if (library) {

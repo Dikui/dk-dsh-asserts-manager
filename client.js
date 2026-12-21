@@ -7,6 +7,7 @@
   var BRIDGE_URL = '/local-assets/api/dispatch'
   var PAGE_SIZE = 20
   var BUILTIN_LIBRARIES = ['experience', 'tools', 'materials', 'ideas', 'market', 'insights']
+  var REQUIRED_FIELDS = ['tags', 'summary', 'status', 'source', 'notes']
   var DEFAULT_LIBRARY_NAMES = { experience: '经验库', tools: '工具库', materials: '素材库', ideas: '灵感库', market: '市场库', insights: '认知库' }
   var DIFF_SKIP_ON_CREATE = ['id', 'schema_version', 'created_at', 'updated_at']
 
@@ -24,7 +25,7 @@
       'tabs.label': '资产中心导航',
       'tab.assets': '资产',
       'tab.proposals': '提案',
-      'tab.tags':'标签管理','v.search':'搜索标准名或别名','v.create':'新建标签','v.rename':'重命名','v.merge':'合并到','v.aliases':'维护别名','v.visibility':'可见范围','v.cleanup':'清理无引用标签','v.delete':'删除影响预览','v.name':'标准名称','v.owner':'所属库','v.private':'仅所属库私有','v.shared':'共享','v.count':'引用 {n} 条','v.apply':'确认变更','v.saved':'词表已更新','v.empty':'没有匹配的标签','v.block':'仍有引用，请先合并或移除引用。','v.warn':'保存会使待确认提案失效。删除后不会自动补回。','v.mergeHint':'旧名称将保留为别名，检索和统计合并；任一标签为私有时，结果为私有。','v.aliasHint':'用逗号分隔别名。','v.cleanHint':'以下 {n} 个无引用标签将被删除（含预置标签）',
+      'tab.tags':'标签管理','tab.rules':'规则配置','v.search':'搜索标准名或别名','v.create':'新建标签','v.rename':'重命名','v.merge':'合并到','v.aliases':'维护别名','v.visibility':'可见范围','v.cleanup':'清理无引用标签','v.delete':'删除影响预览','v.name':'标准名称','v.owner':'所属库','v.private':'仅所属库私有','v.shared':'共享','v.count':'引用 {n} 条','v.apply':'确认变更','v.saved':'词表已更新','v.empty':'没有匹配的标签','v.block':'仍有引用，请先合并或移除引用。','v.warn':'保存会使待确认提案失效。删除后不会自动补回。','v.mergeHint':'旧名称将保留为别名，检索和统计合并；任一标签为私有时，结果为私有。','v.aliasHint':'用逗号分隔别名。','v.cleanHint':'以下 {n} 个无引用标签将被删除',
       'tab.health': '索引健康',
       'stat.libraries': '个资产库',
       'stat.pending': '条待确认提案',
@@ -120,6 +121,8 @@
       'detail.archive': '归档',
       'detail.restore': '恢复到收集箱',
       'detail.promote': '转为正式资产',
+      'detail.promoteHint': '转为正式资产会按当前库的规则校验必填项。',
+      'detail.experiencePromoteBlocked': '请新建带日志 ZIP 的记录，核对后归档草稿',
       'detail.working': '正在生成提案…',
       'detail.archiveHint': '归档后资产仍保留在本地，可随时恢复到收集箱。',
       'detail.restoreHint': '恢复后资产回到收集箱，不会自动对 Agent 可见。',
@@ -282,7 +285,49 @@
       'create.evidenceNeedsExperience': '「受限证据」仅适用于经验库。',
       'create.evidenceNeedsFile': '已勾选受限证据，请填写日志 ZIP 的绝对路径。',
       'create.evidenceNeedsZip': '受限证据需要 .zip 格式的 DSH 日志包（不超过 128 MiB）。',
+      'create.activeExperienceNeedsEvidence': '经验库的正式资产必须附带原始记录：请导入 ZIP 并勾选「作为受限证据保存」，或先保存到收集箱。',
+      'create.missingRequired': '转为正式资产前需要填写必填项：{fields}。',
+      'create.ruleHint.required': '当前生效的必填项：{fields}',
+      'create.ruleHint.none': '当前库没有必填项。',
       'create.planError': '生成提案失败：{message}',
+      'rules.title': '规则配置',
+      'rules.desc': '分别维护全局与各资产库的规则说明、必填项、推荐维度与种子，以及候选标签和查重策略。',
+      'rules.effectiveNote': '必填项、推荐维度与种子由全局与各库合并去重；候选标签与查重开关在任一层开启即生效。',
+      'rules.globalName': '全局规则',
+      'rules.globalDesc': '所有资产库共享的规则说明、基础必填项与推荐配置。',
+      'rules.builtinBadge': '内置库',
+      'rules.customBadge': '自定义库',
+      'rules.instructions': '规则说明',
+      'rules.instructionsPlaceholder': '填写该范围的资产整理、分类与标签说明…',
+      'rules.instructionsHint': '作为规则说明提供给 Agent，用于统一整理与分类习惯。',
+      'rules.instructionsEmpty': '尚未填写规则说明。',
+      'rules.required': '必填项',
+      'rules.requiredHint': '转为正式资产前必须填写；草稿与提案不受限制。',
+      'rules.requiredNone': '未设置必填项',
+      'rules.effective': '生效',
+      'rules.edit': '编辑规则',
+      'rules.editGlobalTitle': '编辑全局规则',
+      'rules.editLibraryTitle': '编辑库规则',
+      'rules.editDesc': '调整该库的规则与推荐配置。',
+      'rules.addLibrary': '新增库',
+      'rules.dimensions': '推荐维度（逗号分隔）',
+      'rules.seeds': '种子推荐（已有标准标签，逗号分隔）',
+      'rules.vocab': '标准词表可见范围',
+      'rules.shared': '共享名称与别名，隔离统计',
+      'rules.strict': '按库严格隔离',
+      'rules.candidates': '允许 Agent 提议新标签',
+      'rules.dedup': '提案前强制跨库查重',
+      'rules.tree': '跨库判定顺序与易混边界 · 命中即停',
+      'rules.compare': '对比新版推荐说明',
+      'rules.adopt': '采用推荐说明',
+      'rules.limits': '推荐 3～5 个，不凑数。单次最多新增 2 个，可见标准标签不足 30 个时放宽至 4 个。',
+      'rules.invalidatedNote': '保存规则会使所有待确认提案失效，需要重新生成。',
+      'rules.save': '保存规则',
+      'rules.saveWorking': '正在保存…',
+      'rules.saved': '规则已保存，原待确认提案需重新生成。',
+      'rules.saveError': '保存失败：{message}',
+      'rules.on': '开启',
+      'rules.off': '关闭',
       'v.destroy':'永久删除 {n} 个标签','v.deleted':'已删除 {n} 个标签',
       'library.add': '新增库',
       'library.rename': '重命名',
@@ -331,7 +376,7 @@
       'tabs.label': 'Asset center navigation',
       'tab.assets': 'Assets',
       'tab.proposals': 'Proposals',
-      'tab.tags':'Tags','v.search':'Search names or aliases','v.create':'New tag','v.rename':'Rename','v.merge':'Merge into','v.aliases':'Edit aliases','v.visibility':'Visibility','v.cleanup':'Clean up unused tags','v.delete':'Preview deletion','v.name':'Canonical name','v.owner':'Owning library','v.private':'Private to owner library','v.shared':'Shared','v.count':'{n} references','v.apply':'Confirm changes','v.saved':'Vocabulary updated','v.empty':'No matching tags','v.block':'Merge or remove references before deleting.','v.warn':'Changes invalidate pending proposals. Deleted presets will not return.','v.mergeHint':'Old names become aliases, searches and statistics are combined. Private status is preserved.','v.aliasHint':'Separate aliases with commas.','v.cleanHint':'These {n} unused tags will be deleted, including presets',
+      'tab.tags':'Tags','tab.rules':'Rules','v.search':'Search names or aliases','v.create':'New tag','v.rename':'Rename','v.merge':'Merge into','v.aliases':'Edit aliases','v.visibility':'Visibility','v.cleanup':'Clean up unused tags','v.delete':'Preview deletion','v.name':'Canonical name','v.owner':'Owning library','v.private':'Private to owner library','v.shared':'Shared','v.count':'{n} references','v.apply':'Confirm changes','v.saved':'Vocabulary updated','v.empty':'No matching tags','v.block':'Merge or remove references before deleting.','v.warn':'Changes invalidate pending proposals. Deleted tags will not return automatically.','v.mergeHint':'Old names become aliases, searches and statistics are combined. Private status is preserved.','v.aliasHint':'Separate aliases with commas.','v.cleanHint':'These {n} unused tags will be deleted',
       'tab.health': 'Index health',
       'stat.libraries': 'libraries',
       'stat.pending': 'proposals to confirm',
@@ -427,6 +472,8 @@
       'detail.archive': 'Archive',
       'detail.restore': 'Restore to inbox',
       'detail.promote': 'Promote to active',
+      'detail.promoteHint': 'Promoting checks the required fields of this library\'s effective rules.',
+      'detail.experiencePromoteBlocked': 'Create a new record with a log ZIP, verify it, then archive this draft.',
       'detail.working': 'Preparing proposal…',
       'detail.archiveHint': 'Archived assets stay on disk and can be restored to the inbox at any time.',
       'detail.restoreHint': 'Restored assets return to the inbox and are not immediately visible to agents.',
@@ -589,7 +636,49 @@
       'create.evidenceNeedsExperience': 'Restricted evidence is available only for the experience library.',
       'create.evidenceNeedsFile': 'Restricted evidence is selected. Enter the absolute path of the log ZIP.',
       'create.evidenceNeedsZip': 'Restricted evidence requires a DSH log ZIP (up to 128 MiB).',
+      'create.activeExperienceNeedsEvidence': 'Active assets in the experience library require the raw record: import a ZIP and select Keep as restricted evidence, or save to the inbox first.',
+      'create.missingRequired': 'Fill in these required fields before activating: {fields}.',
+      'create.ruleHint.required': 'Currently required fields: {fields}',
+      'create.ruleHint.none': 'This library has no required fields.',
       'create.planError': 'Could not prepare proposal: {message}',
+      'rules.title': 'Rule settings',
+      'rules.desc': 'Maintain rule guidance, required fields, suggested dimensions and seeds, candidate tags and duplicate checks for the global scope and each library.',
+      'rules.effectiveNote': 'Required fields, suggested dimensions and seeds merge and deduplicate across global and library rules; candidate tags and duplicate checks apply when enabled at either level.',
+      'rules.globalName': 'Global rules',
+      'rules.globalDesc': 'Rule guidance, base required fields and suggestions shared by every library.',
+      'rules.builtinBadge': 'Built-in',
+      'rules.customBadge': 'Custom',
+      'rules.instructions': 'Rule guidance',
+      'rules.instructionsPlaceholder': 'Describe how assets in this scope should be organized, categorized and tagged…',
+      'rules.instructionsHint': 'Shared with agents as rule guidance for consistent organization and classification.',
+      'rules.instructionsEmpty': 'No rule guidance yet.',
+      'rules.required': 'Required fields',
+      'rules.requiredHint': 'Must be filled before an asset becomes active; drafts and proposals are not blocked.',
+      'rules.requiredNone': 'No required fields',
+      'rules.effective': 'Effective',
+      'rules.edit': 'Edit rules',
+      'rules.editGlobalTitle': 'Edit global rules',
+      'rules.editLibraryTitle': 'Edit library rules',
+      'rules.editDesc': 'Adjust this library\'s rules and suggestions.',
+      'rules.addLibrary': 'Add library',
+      'rules.dimensions': 'Suggested dimensions (comma-separated)',
+      'rules.seeds': 'Seed suggestions (existing canonical tags, comma-separated)',
+      'rules.vocab': 'Canonical vocabulary visibility',
+      'rules.shared': 'Share names and aliases, isolate statistics',
+      'rules.strict': 'Strictly isolate per library',
+      'rules.candidates': 'Allow agents to suggest new tags',
+      'rules.dedup': 'Require cross-library duplicate checks before proposals',
+      'rules.tree': 'Cross-library classification order and boundaries · first match wins',
+      'rules.compare': 'Compare recommended guidance',
+      'rules.adopt': 'Use recommended guidance',
+      'rules.limits': 'Aim for 3–5 relevant tags. Add at most 2 new tags, or 4 when fewer than 30 canonical tags are visible.',
+      'rules.invalidatedNote': 'Saving rules invalidates every pending proposal, which must be prepared again.',
+      'rules.save': 'Save rules',
+      'rules.saveWorking': 'Saving…',
+      'rules.saved': 'Rules saved. Pending proposals must be prepared again.',
+      'rules.saveError': 'Save failed: {message}',
+      'rules.on': 'On',
+      'rules.off': 'Off',
       'v.destroy':'Permanently delete {n} tags','v.deleted':'Deleted {n} tags',
       'library.add': 'Add library',
       'library.rename': 'Rename',
@@ -761,6 +850,30 @@
     if (!meta || !deepEqual(custom, currentCustom)) patch.custom = custom
     return { patch: patch }
   }
+  function normalizeRequired(req) {
+    var out = []
+    if (!Array.isArray(req)) return out
+    for (var i = 0; i < REQUIRED_FIELDS.length; i++) if (req.indexOf(REQUIRED_FIELDS[i]) >= 0) out.push(REQUIRED_FIELDS[i])
+    return out
+  }
+  function effectiveRequired(lib, global) {
+    var out = normalizeRequired(global && global.required)
+    var own = normalizeRequired(lib && lib.required)
+    for (var i = 0; i < own.length; i++) if (out.indexOf(own[i]) < 0) out.push(own[i])
+    return out
+  }
+  function missingRequiredFields(required, meta) {
+    var out = []
+    var m = meta || {}
+    for (var i = 0; i < required.length; i++) {
+      var k = required[i]
+      var present
+      if (k === 'tags') present = Array.isArray(m.tags) && m.tags.length > 0
+      else present = typeof m[k] === 'string' && m[k].trim().length > 0
+      if (!present) out.push(k)
+    }
+    return out
+  }
   function validateCreateForm(form, lib, bindingKeys) {
     if (!form || !form.library) return 'libraryRequired'
     if (!trimStr(form.name)) return 'nameRequired'
@@ -781,6 +894,9 @@
       if (!lib || lib.id !== 'experience') return 'evidenceNeedsExperience'
       if (mode !== 'file' || !trimStr(form.sourceFile)) return 'evidenceNeedsFile'
       if (!/\.zip$/i.test(trimStr(form.sourceFile))) return 'evidenceNeedsZip'
+    }
+    if (lib && lib.id === 'experience' && form.lifecycle === 'active') {
+      if (!(mode === 'file' && form.evidence && trimStr(form.sourceFile))) return 'activeExperienceNeedsEvidence'
     }
     if (trimStr(form.customText)) {
       var parsed
@@ -842,6 +958,51 @@
     if (id) library.id = id
     return { configVersion: configVersion, library: library }
   }
+  function ruleTagPolicy(rule) {
+    var tp = (rule && rule.tagPolicy) || {}
+    return {
+      allowCandidateTags: rule && rule.id ? tp.allowCandidateTags === true : tp.allowCandidateTags !== false,
+      visibility: tp.visibility === 'strict_per_library' ? 'strict_per_library' : 'shared_vocabulary_isolated_stats'
+    }
+  }
+  function ruleDedupEnabled(rule) {
+    var enabled = rule && rule.dedup && rule.dedup.enabled
+    return rule && rule.id ? enabled === true : enabled !== false
+  }
+  function ruleList(value) {
+    return normalizeTags(typeof value === 'string' ? value.split(/[,，、]/) : value)
+  }
+  function buildGlobalRulePayload(rule, configVersion) {
+    var r = rule || {}
+    var tp = ruleTagPolicy(r)
+    return {
+      configVersion: configVersion,
+      global: {
+        instructions: typeof r.instructions === 'string' ? r.instructions : '',
+        required: normalizeRequired(r.required),
+        dimensions: ruleList(r.dimensions || []),
+        seeds: ruleList(r.seeds || []),
+        tagPolicy: { allowCandidateTags: tp.allowCandidateTags, visibility: tp.visibility },
+        dedup: { enabled: ruleDedupEnabled(r) }
+      }
+    }
+  }
+  function buildLibraryRulePayload(rule, configVersion) {
+    var r = rule || {}
+    var tp = ruleTagPolicy(r)
+    return {
+      configVersion: configVersion,
+      library: {
+        id: trimStr(r.id),
+        instructions: typeof r.instructions === 'string' ? r.instructions : '',
+        required: normalizeRequired(r.required),
+        dimensions: ruleList(r.dimensions || []),
+        seeds: ruleList(r.seeds || []),
+        tagPolicy: { allowCandidateTags: tp.allowCandidateTags },
+        dedup: { enabled: ruleDedupEnabled(r) }
+      }
+    }
+  }
   function diffMeta(before, after) {
     var a = after || {}
     var b = before || {}
@@ -897,6 +1058,13 @@
     buildCreateInput: buildCreateInput,
     buildUpdateInput: buildUpdateInput,
     buildLibraryPayload: buildLibraryPayload,
+    normalizeRequired: normalizeRequired,
+    effectiveRequired: effectiveRequired,
+    missingRequiredFields: missingRequiredFields,
+    buildGlobalRulePayload: buildGlobalRulePayload,
+    buildLibraryRulePayload: buildLibraryRulePayload,
+    ruleTagPolicy: ruleTagPolicy,
+    ruleDedupEnabled: ruleDedupEnabled,
     diffMeta: diffMeta,
     parseJsonObject: parseJsonObject
   }
@@ -1285,7 +1453,7 @@
         footer = h(React.Fragment, null,
           meta.lifecycle !== 'archived' ? h(Button, { icon: 'archive', busy: busy === 'archive', disabled: !!busy, onClick: function () { runOp('archive') }, title: t('detail.archiveHint') }, t('detail.archive')) : null,
           meta.lifecycle === 'archived' ? h(Button, { icon: 'inbox', busy: busy === 'restore', disabled: !!busy, onClick: function () { runOp('restore') }, title: t('detail.restoreHint') }, t('detail.restore')) : null,
-          meta.lifecycle === 'inbox' ? h(Button, { icon: 'arrowUp', busy: busy === 'promote', disabled: !!busy, onClick: function () { runOp('promote') } }, t('detail.promote')) : null,
+          (meta.lifecycle === 'inbox' && !(meta.library === 'experience' && !meta.evidence)) ? h(Button, { icon: 'arrowUp', busy: busy === 'promote', disabled: !!busy, onClick: function () { runOp('promote') }, title: t('detail.promoteHint') }, t('detail.promote')) : null,
           h(Button, { icon: 'edit', variant: 'primary', disabled: !!busy, onClick: function () { props.onEdit({ meta: meta, rel: data.rel, version: data.version }) } }, t('detail.edit')))
       }
 
@@ -1325,8 +1493,9 @@
               meta.evidence ? h(Badge, { tone: 'violet' }, t('detail.field.evidence')) : null),
             h('p', { className: 'la-detail-summary' + (meta.summary ? '' : ' la-value-empty') }, meta.summary || t('detail.noSummary'))),
           h('div', { className: 'la-detail-tags' },
-            meta.tags && meta.tags.length ? meta.tags.map(function (tag) { return h(TagPill, { key: tag }, tag) }) : h('span', { className: 'la-value-empty' }, t('detail.noTags'))),
+          meta.tags && meta.tags.length ? meta.tags.map(function (tag) { return h(TagPill, { key: tag }, tag) }) : h('span', { className: 'la-value-empty' }, t('detail.noTags'))),
           meta.lifecycle === 'archived' ? h('p', { className: 'la-inline-hint' }, h(Icon, { name: 'info', size: 14 }), t('detail.archiveHint')) : null,
+          (meta.lifecycle === 'inbox' && meta.library === 'experience' && !meta.evidence) ? h('p', { className: 'la-inline-hint', 'data-promote-blocked': 'true' }, h(Icon, { name: 'info', size: 14 }), t('detail.experiencePromoteBlocked')) : null,
           h('section', { className: 'la-detail-section' },
             h('h3', { className: 'la-section-title' }, t('detail.notes')),
             h('p', { className: 'la-detail-notes' + (meta.notes ? '' : ' la-value-empty') }, meta.notes || t('detail.noNotes'))),
@@ -1798,6 +1967,9 @@
       }, [refAvailable])
 
       var selectedLib = libs.filter(function (l) { return l.id === form.library })[0] || null
+      var globalCfg = catalog.global || { required: [] }
+      var effReq = selectedLib ? effectiveRequired(selectedLib, globalCfg) : normalizeRequired(globalCfg.required)
+      var reqText = effReq.length ? t('create.ruleHint.required', { fields: joinList(effReq.map(function (f) { return t('field.' + f) })) }) : t('create.ruleHint.none')
       var formId = isEdit ? 'la-edit-form' : 'la-create-form'
       function set(key, val) { setForm(function (prev) { var next = Object.assign({}, prev); next[key] = val; return next }) }
 
@@ -1867,6 +2039,7 @@
           { id: 'file', icon: 'fileText' },
           refAvailable ? { id: 'reference', icon: 'link' } : null
         ].filter(Boolean)
+        var activeExperienceIssue = selectedLib && selectedLib.id === 'experience' && form.lifecycle === 'active' && !(form.mode === 'file' && form.evidence && trimStr(form.sourceFile))
         var showEntry = form.mode === 'reference'
         body = h('form', { id: formId, className: 'la-form', onSubmit: function (e) { e.preventDefault(); submit() }, noValidate: true },
           error ? h(Notice, { tone: 'error' }, error) : null,
@@ -1886,6 +2059,7 @@
                   }))),
               h(Field, { id: 'la-c-category', label: t('create.field.category'), htmlFor: 'la-c-category', optional: true, hint: t('create.field.categoryHint') },
                 h('input', { id: 'la-c-category', className: 'la-input la-mono', type: 'text', value: form.category, placeholder: t('create.field.categoryPlaceholder'), onChange: function (e) { set('category', e.target.value) }, autoComplete: 'off', spellCheck: 'false' })),
+              h('div', { className: 'la-span-2' }, h('p', { className: 'la-form-rule-hint' }, h(Icon, { name: 'shield', size: 14 }), h('span', null, reqText))),
               showEntry ? h(Field, { id: 'la-c-entry', label: t('create.field.entry'), htmlFor: 'la-c-entry' }, h('input', { id: 'la-c-entry', className: 'la-input la-mono', type: 'text', value: form.entry, placeholder: t('create.field.entryPlaceholder'), onChange: function (e) { set('entry', e.target.value) }, autoComplete: 'off', spellCheck: 'false' })) : null)),
           h('div', { className: 'la-form-section' },
             h('h3', { className: 'la-form-title' }, t('create.section.storage')),
@@ -1915,7 +2089,8 @@
               h(Field, { id: 'la-c-summary', label: t('create.field.summary'), htmlFor: 'la-c-summary' }, h('textarea', { id: 'la-c-summary', className: 'la-textarea', rows: 3, value: form.summary, placeholder: t('create.field.summaryPlaceholder'), onChange: function (e) { set('summary', e.target.value) } })),
               h(Field, { id: 'la-c-status', label: t('create.field.status'), htmlFor: 'la-c-status', optional: true }, h('input', { id: 'la-c-status', className: 'la-input', type: 'text', value: form.status, placeholder: t('create.field.statusPlaceholder'), onChange: function (e) { set('status', e.target.value) }, autoComplete: 'off' })),
               h(Field, { id: 'la-c-source', label: t('create.field.source'), htmlFor: 'la-c-source', optional: true }, h('input', { id: 'la-c-source', className: 'la-input', type: 'text', value: form.source, placeholder: t('create.field.sourcePlaceholder'), onChange: function (e) { set('source', e.target.value) }, autoComplete: 'off' })),
-              h(Field, { id: 'la-c-notes', label: t('create.field.notes'), htmlFor: 'la-c-notes', optional: true }, h('textarea', { id: 'la-c-notes', className: 'la-textarea', rows: 4, value: form.notes, placeholder: t('create.field.notesPlaceholder'), onChange: function (e) { set('notes', e.target.value) } })))),
+              h(Field, { id: 'la-c-notes', label: t('create.field.notes'), htmlFor: 'la-c-notes', optional: true }, h('textarea', { id: 'la-c-notes', className: 'la-textarea', rows: 4, value: form.notes, placeholder: t('create.field.notesPlaceholder'), onChange: function (e) { set('notes', e.target.value) } })),
+              activeExperienceIssue ? h('div', { className: 'la-span-2' }, h(Notice, { tone: 'info' }, t('create.activeExperienceNeedsEvidence'))) : null)),
           h('div', { className: 'la-form-section' },
             h('h3', { className: 'la-form-title' }, t('create.section.advanced')),
             h(Field, { id: 'la-c-custom', label: t('create.field.custom'), htmlFor: 'la-c-custom', optional: true },
@@ -1974,6 +2149,185 @@
       return h(Modal, { title: t(isRename ? 'library.renameTitle' : 'library.addTitle'), subtitle: t(isRename ? 'library.renameDesc' : 'library.addDesc'), onClose: busy ? undefined : props.onClose, busy: busy, footer: footer, closeLabel: t('app.close'), alert: error || null }, body)
     }
 
+    function RequiredList(props) {
+      var req = normalizeRequired(props.required || [])
+      if (!req.length) return h('span', { className: 'la-muted la-small' }, t('rules.requiredNone'))
+      return h('span', { className: 'la-req-tags' }, req.map(function (f) { return h(Badge, { key: f, tone: 'neutral', small: true }, t('field.' + f)) }))
+    }
+
+    function RulesTab(props) {
+      var catalog = props.catalog
+      var libs = catalogLibraries(catalog)
+      var global = catalog.global || {}
+      var gTp = ruleTagPolicy(global)
+      var gDedup = ruleDedupEnabled(global)
+      var tree = Array.isArray(global.decisionTree) ? global.decisionTree : []
+      var boundaries = Array.isArray(global.boundaries) ? global.boundaries : []
+      var naming = global.tagPolicy && global.tagPolicy.naming ? String(global.tagPolicy.naming) : ''
+      return h('section', { className: 'la-tab-panel', id: 'la-panel-rules', 'aria-labelledby': 'la-tab-rules', tabIndex: -1 },
+        h('div', { className: 'la-section-head' },
+          h('p', { className: 'la-section-desc' }, t('rules.desc')),
+          h(Button, { icon: 'plus', variant: 'secondary', onClick: props.onAdd }, t('rules.addLibrary'))),
+        h('div', { className: 'la-rules-notes' },
+          h('p', null, h(Icon, { name: 'info', size: 15 }), h('span', null, t('rules.effectiveNote'))),
+          h('p', null, h(Icon, { name: 'alertTriangle', size: 15 }), h('span', null, t('rules.invalidatedNote')))),
+        h('div', { className: 'la-rule-card la-rule-global' },
+          h('div', { className: 'la-rule-head' },
+            h('div', { className: 'la-rule-title-wrap' },
+              h('span', { className: 'la-rule-icon la-tone-neutral' }, h(Icon, { name: 'shield', size: 19 })),
+              h('div', null,
+                h('h3', { className: 'la-rule-title' }, t('rules.globalName'), ' ', h(Badge, { tone: 'brand', small: true }, t('rules.effective'))),
+                h('p', { className: 'la-rule-sub' }, t('rules.globalDesc')))),
+            h(Button, { size: 'sm', icon: 'edit', onClick: function () { props.onEdit(null) } }, t('rules.edit'))),
+          h('div', { className: 'la-rule-body' },
+            tree.length ? h('details', null,
+              h('summary', null, t('rules.tree')),
+              h('ol', null, tree.map(function (step) {
+                return h('li', { key: step.layer }, step.layer, ' · ', Object.keys(step).filter(function (k) { return k !== 'layer' }).map(function (k) { return String(step[k]) }).join(' / '))
+              })),
+              boundaries.length ? boundaries.map(function (pair) { return h('p', { key: pair.join() }, pair[0], ' / ', pair[1], ' · ', pair[2]) }) : null) : null,
+            h('p', { className: 'la-rule-instructions' }, t(gTp.visibility === 'strict_per_library' ? 'rules.strict' : 'rules.shared'), naming ? ' · ' + naming + ' ' : ' ', t('rules.limits')),
+            h('div', { className: 'la-rule-row' }, h('span', { className: 'la-rule-label' }, t('rules.instructions')), h('p', { className: 'la-rule-instructions' + (global.instructions ? '' : ' la-muted') }, global.instructions || t('rules.instructionsEmpty'))),
+            h('div', { className: 'la-rule-row la-rule-row-split' },
+              h('div', null, h('span', { className: 'la-rule-label' }, t('rules.required')), h('div', { className: 'la-rule-value' }, h(RequiredList, { required: global.required }))),
+              h('div', null, h('span', { className: 'la-rule-label' }, t('rules.candidates')), h('div', { className: 'la-rule-value' }, t(gTp.allowCandidateTags ? 'rules.on' : 'rules.off'))),
+              h('div', null, h('span', { className: 'la-rule-label' }, t('rules.dedup')), h('div', { className: 'la-rule-value' }, t(gDedup ? 'rules.on' : 'rules.off')))))),
+        h('div', { className: 'la-rule-grid' }, libs.map(function (lib) {
+          var tone = LIBRARY_TONES[lib.id] || 'neutral'
+          var builtin = BUILTIN_LIBRARIES.indexOf(lib.id) >= 0
+          var libTp = ruleTagPolicy(lib)
+          var req = effectiveRequired(lib, global)
+          var dimensions = normalizeTags((global.dimensions || []).concat(lib.dimensions || []))
+          var seeds = normalizeTags((global.seeds || []).concat(lib.seeds || []))
+          var candidates = gTp.allowCandidateTags || libTp.allowCandidateTags
+          var dedup = gDedup || ruleDedupEnabled(lib)
+          return h('article', { className: 'la-rule-card', key: lib.id },
+            h('div', { className: 'la-rule-head' },
+              h('div', { className: 'la-rule-title-wrap' },
+                h('span', { className: 'la-lib-avatar la-tone-' + tone }, h(Icon, { name: LIBRARY_ICONS[lib.id] || 'folder', size: 18 })),
+                h('div', { className: 'la-rule-heading' },
+                  h('h3', { className: 'la-rule-title' }, libLabel(lib)),
+                  h('p', { className: 'la-rule-id' }, h('code', { className: 'la-mono' }, lib.id), h(Badge, { tone: builtin ? 'neutral' : 'brand', small: true }, builtin ? t('rules.builtinBadge') : t('rules.customBadge'))))),
+              h(Button, { size: 'sm', icon: 'edit', onClick: function () { props.onEdit(lib) } }, t('rules.edit'))),
+            h('div', { className: 'la-rule-body' },
+              h('p', { className: 'la-rule-instructions' + (lib.instructions ? '' : ' la-muted') }, lib.instructions || t('rules.instructionsEmpty')),
+              dimensions.length ? h('div', { className: 'la-rule-row' }, h('span', { className: 'la-rule-label' }, t('rules.dimensions')), h('p', { className: 'la-rule-instructions' }, joinList(dimensions))) : null,
+              seeds.length ? h('div', { className: 'la-rule-row' }, h('span', { className: 'la-rule-label' }, t('rules.seeds')), h('p', { className: 'la-rule-instructions' }, joinList(seeds))) : null,
+              h('div', { className: 'la-rule-row la-rule-row-split' },
+                h('div', null, h('span', { className: 'la-rule-label' }, t('rules.effective'), ' · ', t('rules.required')), h('div', { className: 'la-rule-value' }, h(RequiredList, { required: req }))),
+                h('div', null, h('span', { className: 'la-rule-label' }, t('rules.effective'), ' · ', t('rules.candidates')), h('div', { className: 'la-rule-value' }, t(candidates ? 'rules.on' : 'rules.off'))),
+                h('div', null, h('span', { className: 'la-rule-label' }, t('rules.effective'), ' · ', t('rules.dedup')), h('div', { className: 'la-rule-value' }, t(dedup ? 'rules.on' : 'rules.off'))))))
+        })))
+    }
+
+    function RuleEditor(props) {
+      var isGlobal = props.kind === 'global'
+      var base = isGlobal ? (props.catalog.global || {}) : (props.lib || {})
+      var [form, setForm] = useState(function () {
+        var tp = ruleTagPolicy(base)
+        return {
+          instructions: base.instructions || '',
+          required: normalizeRequired(base.required),
+          tagPolicy: { allowCandidateTags: tp.allowCandidateTags, visibility: tp.visibility },
+          dedup: { enabled: ruleDedupEnabled(base) },
+          dimensions: (base.dimensions || []).join(', '),
+          seeds: (base.seeds || []).join(', ')
+        }
+      })
+      var [error, setError] = useState(null)
+      var [busy, setBusy] = useState(false)
+      var aliveRef = useRef(true)
+      useEffect(function () { aliveRef.current = true; return function () { aliveRef.current = false } }, [])
+      var formId = 'la-rule-form'
+      function set(key, val) { setForm(function (prev) { var next = Object.assign({}, prev); next[key] = val; return next }) }
+      function setPolicy(key, val) {
+        setForm(function (prev) {
+          var tp = Object.assign({}, prev.tagPolicy)
+          tp[key] = val
+          var next = Object.assign({}, prev)
+          next.tagPolicy = tp
+          return next
+        })
+      }
+      function setDedup(enabled) {
+        setForm(function (prev) { var next = Object.assign({}, prev); next.dedup = { enabled: enabled }; return next })
+      }
+      function toggleRequired(field, checked) {
+        setForm(function (prev) {
+          var next = normalizeRequired(prev.required).filter(function (f) { return f !== field })
+          if (checked) next.push(field)
+          var updated = Object.assign({}, prev)
+          updated.required = normalizeRequired(next)
+          return updated
+        })
+      }
+      async function submit() {
+        if (busy) return
+        setError(null)
+        var rule = {
+          instructions: form.instructions,
+          required: form.required,
+          dimensions: form.dimensions,
+          seeds: form.seeds,
+          tagPolicy: form.tagPolicy,
+          dedup: form.dedup
+        }
+        var payload
+        if (isGlobal) payload = buildGlobalRulePayload(rule, props.catalog.configVersion)
+        else payload = buildLibraryRulePayload(Object.assign({ id: trimStr(base.id) }, rule), props.catalog.configVersion)
+        setBusy(true)
+        try {
+          await dispatch('configure', payload)
+          if (!aliveRef.current) return
+          setBusy(false)
+          props.onSaved()
+        } catch (err) {
+          if (!aliveRef.current) return
+          setBusy(false)
+          setError(formatError(err))
+        }
+      }
+      var recommendation = !isGlobal && base.id === 'insights' && props.catalog.recommendedInsights && form.instructions !== props.catalog.recommendedInsights ? props.catalog.recommendedInsights : ''
+      var body = h('form', { id: formId, className: 'la-form', onSubmit: function (e) { e.preventDefault(); submit() }, noValidate: true },
+        error ? h(Notice, { tone: 'error' }, error) : null,
+        h('div', { className: 'la-form-section' },
+          recommendation ? h('details', null,
+            h('summary', null, t('rules.compare')),
+            h('p', { className: 'la-rule-instructions' }, recommendation),
+            h(Button, { size: 'sm', onClick: function () { set('instructions', recommendation) } }, t('rules.adopt'))) : null,
+          h(Field, { id: 'la-r-instructions', label: t('rules.instructions'), htmlFor: 'la-r-instructions', hint: t('rules.instructionsHint') },
+            h('textarea', { id: 'la-r-instructions', className: 'la-textarea', rows: isGlobal ? 3 : 5, value: form.instructions, placeholder: t('rules.instructionsPlaceholder'), onChange: function (e) { set('instructions', e.target.value) } }))),
+        h('div', { className: 'la-form-section' },
+          h('h3', { className: 'la-form-title' }, t('rules.required')),
+          h('p', { className: 'la-form-help' }, t('rules.requiredHint')),
+          h('div', { className: 'la-check-grid' }, REQUIRED_FIELDS.map(function (f) {
+            var on = form.required.indexOf(f) >= 0
+            return h('label', { key: f, className: 'la-check la-check-card' + (on ? ' la-check-on' : '') },
+              h('input', { type: 'checkbox', className: 'la-checkbox', checked: on, onChange: function (e) { toggleRequired(f, e.target.checked) } }),
+              h('span', null, t('field.' + f)))
+          }))),
+        h('div', { className: 'la-form-section' },
+          h('h3', { className: 'la-form-title' }, t('rules.title')),
+          h('div', { className: 'la-form-grid' },
+            h(Field, { id: 'la-r-dimensions', label: t('rules.dimensions'), htmlFor: 'la-r-dimensions' },
+              h('input', { id: 'la-r-dimensions', className: 'la-input', type: 'text', value: form.dimensions, onChange: function (e) { set('dimensions', e.target.value) }, autoComplete: 'off' })),
+            h(Field, { id: 'la-r-seeds', label: t('rules.seeds'), htmlFor: 'la-r-seeds' },
+              h('input', { id: 'la-r-seeds', className: 'la-input', type: 'text', value: form.seeds, onChange: function (e) { set('seeds', e.target.value) }, autoComplete: 'off' })),
+            isGlobal ? h(Field, { id: 'la-r-visibility', label: t('rules.vocab'), htmlFor: 'la-r-visibility' },
+              h('select', { id: 'la-r-visibility', className: 'la-select', value: form.tagPolicy.visibility, onChange: function (e) { setPolicy('visibility', e.target.value) } },
+                h('option', { value: 'shared_vocabulary_isolated_stats' }, t('rules.shared')),
+                h('option', { value: 'strict_per_library' }, t('rules.strict')))) : null,
+            h(Switch, { id: 'la-candidates', label: t('rules.candidates'), checked: !!form.tagPolicy.allowCandidateTags, onChange: function (v) { setPolicy('allowCandidateTags', v) } }),
+            h(Switch, { id: 'la-dedup', label: t('rules.dedup'), checked: !!form.dedup.enabled, onChange: setDedup }))),
+        h('p', { className: 'la-form-note' }, h(Icon, { name: 'info', size: 14 }), h('span', null, isGlobal ? t('rules.globalDesc') : t('rules.editDesc'))))
+      var title = t(isGlobal ? 'rules.editGlobalTitle' : 'rules.editLibraryTitle')
+      var subtitle = isGlobal ? t('rules.globalDesc') : (libLabel(base) + ' · ' + t('rules.editDesc'))
+      return h(Modal, { title: title, subtitle: subtitle, size: 'md', onClose: busy ? undefined : props.onClose, busy: busy, alert: error || null, footer: h(React.Fragment, null,
+        h(Button, { variant: 'ghost', disabled: busy, onClick: props.onClose }, t('proposal.later')),
+        h('span', { className: 'la-flex-spacer' }),
+        h(Button, { variant: 'primary', icon: 'check', type: 'submit', form: formId, busy: busy, disabled: busy }, busy ? t('rules.saveWorking') : t('rules.save'))) }, body)
+    }
+
     function App(props) {
       React.useSyncExternalStore(localeStore.subscribe, localeStore.getSnapshot)
       var [boot, setBoot] = useState({ status: 'loading', error: null })
@@ -1983,6 +2337,7 @@
       var [proposal, setProposal] = useState(null)
       var [createState, setCreateState] = useState(null)
       var [libraryState, setLibraryState] = useState(null)
+      var [ruleState, setRuleState] = useState(null)
       var [focusLibrary, setFocusLibrary] = useState('')
       var [detailId, setDetailId] = useState(null)
       var [toast, setToast] = useState(null)
@@ -2054,6 +2409,11 @@
         await reload()
         if (aliveRef.current && kind === 'add' && id) setFocusLibrary(id)
       }
+      async function handleRuleSaved() {
+        setRuleState(null)
+        pushToast('success', t('rules.saved'))
+        await reload()
+      }
       async function submitSetup(e) {
         if (e && e.preventDefault) e.preventDefault()
         if (setupBusy || setupDone) return
@@ -2117,6 +2477,7 @@
       var tabDefs = [
         { id: 'assets', icon: 'folder', label: t('tab.assets') },
         { id: 'proposals', icon: 'inbox', label: t('tab.proposals'), count: pending.length, tone: pending.length ? 'amber' : null },
+        { id: 'rules', icon: 'shield', label: t('tab.rules') },
         { id: 'tags', icon: 'tag', label:t('tab.tags') },
         { id: 'health', icon: 'activity', label: t('tab.health'), count: issues.length, tone: issues.length ? 'error' : null }
       ]
@@ -2131,6 +2492,12 @@
         })
       } else if (tab === 'proposals') {
         panel = h(ProposalsTab, { catalog: catalog, refreshBusy: refreshing, onRefresh: reload, onOpen: function (p) { setProposal(p) } })
+      } else if (tab === 'rules') {
+        panel = h(RulesTab, {
+          catalog: catalog,
+          onAdd: function () { setLibraryState({ kind: 'add' }) },
+          onEdit: function (lib) { setRuleState(lib ? { kind: 'library', lib: lib } : { kind: 'global' }) }
+        })
       } else if (tab === 'tags') {
         panel = h(VocabularyTab,{catalog:catalog,refreshKey:refreshKey,onRefresh:reload,onToast:pushToast})
       } else {
@@ -2177,6 +2544,7 @@
         proposal ? h(ProposalDialog, { key: proposal.token, catalog:catalog, proposal: proposal, onClose: function () { setProposal(null); reload() }, onCommitted: handleCommitted, onRejected: handleRejected }) : null,
         createState ? h(CreateModal, { key: createState.mode + (createState.row ? ':' + createState.row.meta.id : ''), mode: createState.mode, row: createState.row, defaultLibrary: createState.library, catalog: catalog, onClose: function () { setCreateState(null) }, onProposal: function (res) { setCreateState(null); setProposal(res) } }) : null,
         libraryState ? h(LibraryEditor, { key: libraryState.kind + ':' + (libraryState.lib ? libraryState.lib.id : ''), kind: libraryState.kind, lib: libraryState.lib, catalog: catalog, onClose: function () { setLibraryState(null) }, onSaved: handleLibrarySaved }) : null,
+        ruleState ? h(RuleEditor, { key: ruleState.kind + ':' + (ruleState.lib ? ruleState.lib.id : 'global'), kind: ruleState.kind, lib: ruleState.lib, catalog: catalog, onClose: function () { setRuleState(null) }, onSaved: handleRuleSaved }) : null,
         h(ToastRegion, { toast: toast, onDismiss: function () { setToast(null) } }))
     }
 
@@ -2473,6 +2841,24 @@
 .la-rule-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;margin-top:12px}
 .la-rule-card{display:flex;flex-direction:column;gap:12px;min-width:0;padding:16px;border-radius:14px;border:1px solid var(--dsw-alias-border-l1,var(--dsw-alias-border-l2));background:var(--dsw-alias-bg-base)}
 .la-rule-instructions{font-size:13px;line-height:1.68;color:var(--dsw-alias-label-secondary);margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.la-rules-notes{display:flex;flex-direction:column;gap:6px;margin:12px 0 14px}
+.la-rules-notes p{display:flex;align-items:flex-start;gap:7px;font-size:12.3px;line-height:1.6;color:var(--la-muted);margin:0}
+.la-rules-notes .la-icon{flex:none;margin-top:2px}
+.la-rule-global{background:linear-gradient(135deg,color-mix(in srgb,var(--dsw-alias-brand-primary) 6%,var(--dsw-alias-bg-base)),var(--dsw-alias-bg-base) 72%)}
+.la-rule-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.la-rule-title-wrap{display:flex;align-items:center;gap:10px;min-width:0}
+.la-rule-heading{min-width:0}
+.la-rule-title{font-size:14.5px;font-weight:660;line-height:1.42;color:var(--dsw-alias-label-primary);margin:0;overflow-wrap:anywhere}
+.la-rule-sub{font-size:12px;line-height:1.55;color:var(--la-muted);margin:3px 0 0}
+.la-rule-id{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:3px 0 0;font-size:12px;color:var(--la-muted);line-height:1.5}
+.la-rule-icon{width:36px;height:36px;border-radius:10px;display:inline-grid;place-items:center;flex:none}
+.la-rule-body{display:flex;flex-direction:column;gap:10px;min-width:0}
+.la-rule-row{display:flex;flex-direction:column;gap:5px;min-width:0}
+.la-rule-row-split{flex-direction:row;flex-wrap:wrap;gap:12px 18px}
+.la-rule-row-split>div{flex:1 1 140px;min-width:0}
+.la-rule-label{display:block;font-size:11.5px;font-weight:600;letter-spacing:.02em;color:var(--la-muted);margin-bottom:5px;line-height:1.45}
+.la-rule-value{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
+.la-req-tags{display:inline-flex;flex-wrap:wrap;gap:5px}
 
 /* health */
 .la-health-hero{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:18px 20px;border-radius:14px;border:1px solid var(--dsw-alias-border-l1,var(--dsw-alias-border-l2));margin-top:4px;background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 6%,var(--dsw-alias-bg-base))}
@@ -2516,6 +2902,8 @@
 .la-form-cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .la-form-inset{margin-top:12px;padding:12px;border-radius:12px;border:1px solid var(--dsw-alias-border-l1,var(--dsw-alias-border-l2));background:color-mix(in srgb,var(--dsw-alias-bg-layer-2) 55%, transparent)}
 .la-span-2{grid-column:1/-1}
+.la-form-rule-hint{display:flex;align-items:flex-start;gap:6px;font-size:12.3px;line-height:1.6;color:var(--dsw-alias-label-secondary);background:color-mix(in srgb,var(--dsw-alias-bg-layer-2) 60%, transparent);border-radius:10px;padding:8px 10px;margin:0}
+.la-form-rule-hint .la-icon{flex:none;margin-top:2px;color:var(--dsw-alias-brand-primary)}
 .la-form-note{display:flex;align-items:flex-start;gap:7px;font-size:12px;line-height:1.6;color:var(--la-muted);margin:16px 0 0}
 .la-form-note .la-icon{flex:none;margin-top:2px}
 .la-form-help{font-size:12.5px;line-height:1.6;color:var(--la-muted);margin:0 0 10px}

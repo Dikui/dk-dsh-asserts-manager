@@ -1,4 +1,4 @@
-import {aliases,presets,modes} from './rules.js'
+import {modes} from './rules.js'
 
 function requireThat(ok,message='标签无效') { if(!ok) throw Error(message) }
 export function clean(value) {
@@ -21,9 +21,9 @@ export function lookup(tags) {
   return map
 }
 const entry=(name,library)=>({name:clean(name),library,aliases:[],private:false})
-// The seed version, not the presence of a word, decides whether to import it.
+// Only recover labels already used by assets when the vocabulary is missing.
 export function initialize(rows) {
-  const tags=presets.flatMap(l=>l.seeds.map(name=>({...entry(name,l.id),aliases:aliases[name]?.slice()??[]})))
+  const tags=[]
   const map=lookup(tags)
   for(const {meta} of rows) for(const name of meta.tags) {
     if(!map.has(key(name))) {

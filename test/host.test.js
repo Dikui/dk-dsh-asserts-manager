@@ -7,7 +7,7 @@ import {makeContext,disposeState,fixture,post,ROUTE_PATH,PORT,MAX_BODY_BYTES,OWN
 const TOOL_NAMES = ['asset_catalog', 'asset_tags', 'asset_search', 'asset_read', 'asset_plan', 'asset_commit']
 const DEFAULT_IDS = ['experience','tools','materials','ideas','market','insights']
 
-test('initial setup saves only the root and preserves existing host restrictions',async t=>{
+test('initial setup saves only the root and leaves unrelated host settings untouched',async t=>{
   const {base,root}=await fixture(t)
   const {ctx,state}=makeContext()
   t.after(()=>disposeState(state))
@@ -38,11 +38,11 @@ test('the old host grant editor is no longer available',async t=>{
   assert.deepEqual(row,{root,agentLibraries:['ideas','tools']})
 })
 
-test('Host Config validates root, bindings and agentLibraries through Standard Schema', () => {
+test('Host Config validates root, bindings and ignores legacy grants', () => {
   const schema = Config['~standard']
   assert.equal(schema.version, 1)
   assert.equal(schema.vendor, 'dsh-local-assets')
-  assert.deepEqual(schema.validate(undefined), {value: {bindings: {}, agentLibraries: DEFAULT_IDS}})
+  assert.deepEqual(schema.validate(undefined), {value: {bindings: {}}})
 
   const temp = resolve(tmpdir())
   const root = join(temp, 'local-assets-config-root')
@@ -54,7 +54,7 @@ test('Host Config validates root, bindings and agentLibraries through Standard S
   }
   const normalized = schema.validate(valid)
   assert.equal(normalized.issues, undefined)
-  assert.deepEqual(normalized.value, {...valid, agentLibraries: ['ideas', 'experience']})
+  assert.deepEqual(normalized.value, {root,bindings:valid.bindings})
 
   const invalid = [
     {root: 'relative/assets'},
@@ -71,9 +71,6 @@ test('Host Config validates root, bindings and agentLibraries through Standard S
     {bindings: {['a'.repeat(81)]: notes}},
     {bindings: {'project-notes': 'relative/notes'}},
     {bindings: {'project-notes': ''}},
-    {agentLibraries: 'ideas'},
-    {agentLibraries: ['']},
-    {agentLibraries: [7]},
     {unexpected: true},
     null,
   ]
