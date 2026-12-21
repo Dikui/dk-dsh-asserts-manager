@@ -670,6 +670,39 @@ test('proposal edits preview on the bridge and submit all decisions in one confi
   assert.deepEqual(mock.calls.filter(c=>c.body.action==='commit').map(c=>c.body.input),[{token:'draft',review:{updateId:'old',decisions:[{name:'新词',action:'alias_of',target:'知识管理'}]}}])
 })
 
+test('navigation: native buttons switch five labelled regions without ARIA tab roles', async t => {
+  const { mock, rt } = await bootReady(({ action }) => ({ ok: true, result: action === 'catalog' ? readyCatalog()
+    : action === 'tags' ? { tags: [], total: 0, tagVersion: 'v1' } : { items: [], total: 0 } }), makeHost())
+  t.after(() => { rt.dispose(); mock.restore() })
+  for (const id of ['assets', 'rules', 'tags', 'rules', 'tags', 'proposals', 'health', 'assets']) {
+    const button = findHost(rt.node, n => n.props.id === 'la-tab-' + id)
+    button.props.onClick()
+    await settle(rt)
+    assert.ok(!findHost(rt.node, n => ['tablist', 'tab', 'tabpanel'].includes(n.props.role)))
+    const nav = findHost(rt.node, n => n.type === 'nav' && n.props['aria-label'] === '资产中心导航')
+    assert.ok(nav)
+    const buttons = findAll(nav, n => n.kind === 'host' && n.type === 'button')
+    assert.equal(buttons.length, 5)
+    for (const { props } of buttons) {
+      assert.equal(props.type, 'button')
+      assert.equal(props.role, undefined)
+      assert.equal(props['aria-selected'], undefined)
+      assert.equal(props['aria-pressed'], undefined)
+      assert.equal(props.tabIndex ?? 0, 0)
+      assert.ok(!props.disabled)
+    }
+    const current = buttons.filter(n => n.props['aria-current'])
+    assert.equal(current.length, 1)
+    assert.equal(current[0].props.id, 'la-tab-' + id)
+    assert.equal(current[0].props['aria-current'], 'true')
+    const panel = findHost(rt.node, n => n.type === 'section' && n.props.id === 'la-panel-' + id)
+    assert.equal(panel.props['aria-labelledby'], current[0].props.id)
+    assert.equal(current[0].props['aria-controls'], panel.props.id)
+    assert.ok(buttons.every(n => !n.props['aria-controls'] || n.props['aria-controls'] === panel.props.id))
+  }
+  assert.ok(mock.calls.every(c => ['catalog', 'search', 'tags'].includes(c.body.action)))
+})
+
 test('vocabulary management searches aliases and previews deletion with reference protection', async t=>{
   const tags=[{name:'AI',aliases:['人工智能'],library:'ideas',count:1,distribution:{ideas:1}},{name:'未使用',aliases:[],library:'ideas',count:0,distribution:{}}]
   const {mock,rt}=await bootReady(({action})=>({ok:true,result:action==='catalog'?readyCatalog():action==='tags'?{tags,total:2,tagVersion:'v1'}:{items:[],total:0}}),makeHost())

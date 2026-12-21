@@ -1644,7 +1644,7 @@
               h(Button, { size: 'sm', disabled: loading || offset + PAGE_SIZE >= total, onClick: function () { setOffset(offset + PAGE_SIZE) } }, h(React.Fragment, null, t('assets.next'), h(Icon, { name: 'chevronRight', size: 16 }))))))
       }
 
-      return h('section', { className: 'la-tab-panel', role: 'tabpanel', id: 'la-panel-assets', 'aria-labelledby': 'la-tab-assets', tabIndex: -1 },
+      return h('section', { className: 'la-tab-panel', id: 'la-panel-assets', 'aria-labelledby': 'la-tab-assets', tabIndex: -1 },
         h('div', { className: 'la-toolbar' },
           h('div', { className: 'la-search' },
             h('span', { className: 'la-search-icon' }, h(Icon, { name: 'search', size: 18 })),
@@ -1680,7 +1680,7 @@
 
     function ProposalsTab(props) {
       var pending = Array.isArray(props.catalog.pending) ? props.catalog.pending : []
-      return h('section', { className: 'la-tab-panel', role: 'tabpanel', id: 'la-panel-proposals', 'aria-labelledby': 'la-tab-proposals', tabIndex: -1 },
+      return h('section', { className: 'la-tab-panel', id: 'la-panel-proposals', 'aria-labelledby': 'la-tab-proposals', tabIndex: -1 },
         h('div', { className: 'la-section-head' },
           h('div', null, h('p', { className: 'la-section-desc' }, t('proposal.tabDesc'))),
           h(Button, { icon: 'refresh', busy: !!props.refreshBusy, onClick: props.onRefresh }, t('proposal.refresh'))),
@@ -1724,7 +1724,7 @@
       var catalog = props.catalog
       var libs = catalogLibraries(catalog)
       var global = catalog.global || { instructions: '', required: [], permissions: {} }
-      return h('section', { className: 'la-tab-panel', role: 'tabpanel', id: 'la-panel-rules', 'aria-labelledby': 'la-tab-rules', tabIndex: -1 },
+      return h('section', { className: 'la-tab-panel', id: 'la-panel-rules', 'aria-labelledby': 'la-tab-rules', tabIndex: -1 },
         h('div', { className: 'la-section-head' },
           h('p', { className: 'la-section-desc' }, t('rules.desc')),
           h(Button, { icon: 'plus', variant: 'secondary', onClick: props.onAdd }, t('rules.addLibrary'))),
@@ -1809,7 +1809,7 @@
       var current=form&&data.tags.find(function(item){return item.name===form.name})
       var blocked=op==='delete'&&current&&current.count>0
       var inputKey=op==='rename'?'target':op==='aliases'?'aliases':'name'
-      return h('section',{className:'la-tab-panel',role:'tabpanel',id:'la-panel-tags','aria-labelledby':'la-tab-tags'},
+      return h('section', { className: 'la-tab-panel', id: 'la-panel-tags', 'aria-labelledby': 'la-tab-tags', tabIndex: -1 },
         h('div',{className:'la-review-row'},h('input',{className:'la-input la-v-search',type:'search','aria-label':t('v.search'),placeholder:t('v.search'),value:q,onChange:function(e){setQ(e.target.value)}}),
           h(Badge,null,list.length+' / '+data.total),h(Button,{icon:'plus',onClick:function(){open('create')}},t('v.create')),
           h(Button,{disabled:!unused.length,onClick:function(){open('cleanup')}},t('v.cleanup')+' · '+unused.length)),
@@ -1855,7 +1855,7 @@
           setError(formatError(err))
         }
       }
-      return h('section', { className: 'la-tab-panel', role: 'tabpanel', id: 'la-panel-health', 'aria-labelledby': 'la-tab-health', tabIndex: -1 },
+      return h('section', { className: 'la-tab-panel', id: 'la-panel-health', 'aria-labelledby': 'la-tab-health', tabIndex: -1 },
         h('div', { className: 'la-health-hero ' + (issues.length ? 'la-health-warn' : 'la-health-ok') },
           h('div', { className: 'la-health-hero-main' },
             h('span', { className: 'la-health-badge' }, h(Icon, { name: issues.length ? 'alertTriangle' : 'checkCircle', size: 24 })),
@@ -2441,9 +2441,16 @@
             h('span', { className: 'la-stat-icon ' + (issues.length ? 'la-tone-rose' : 'la-tone-green') }, h(Icon, { name: issues.length ? 'alertTriangle' : 'checkCircle', size: 19 })),
             h('span', { className: 'la-stat-text' }, h('span', { className: 'la-stat-value' }, issues.length ? String(issues.length) : t('stat.healthy')), h('span', { className: 'la-stat-label' }, issues.length ? t('stat.issuesLabel') : t('stat.healthyLabel'))),
             h(Icon, { name: 'chevronRight', size: 16 }))),
-        h('div', { className: 'la-tabs', role: 'tablist', 'aria-label': t('tabs.label') }, tabDefs.map(function (d) {
+        // On macOS Electron exposes role=tab as AXTabButton; writing its AXValue can crash the host.
+        // Native buttons use press, and aria-current identifies the one mounted view.
+        h('nav', { className: 'la-tabs', 'aria-label': t('tabs.label') }, tabDefs.map(function (d) {
           var active = tab === d.id
-          return h('button', { key: d.id, type: 'button', role: 'tab', id: 'la-tab-' + d.id, 'aria-controls': 'la-panel-' + d.id, 'aria-selected': active ? 'true' : 'false', tabIndex: active ? 0 : -1, className: 'la-tab' + (active ? ' la-tab-active' : ''), onClick: function () { setTab(d.id) } },
+          return h('button', {
+            key: d.id, type: 'button', id: 'la-tab-' + d.id,
+            'aria-current': active ? 'true' : undefined,
+            'aria-controls': active ? 'la-panel-' + d.id : undefined,
+            className: 'la-tab' + (active ? ' la-tab-active' : ''), onClick: function () { setTab(d.id) }
+          },
             h(Icon, { name: d.icon, size: 16 }), h('span', null, d.label),
             d.count ? h('span', { className: 'la-tab-count la-tab-count-' + (d.tone || 'neutral') }, String(d.count)) : null)
         })),
