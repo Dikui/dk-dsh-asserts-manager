@@ -1,133 +1,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {mkdtemp, mkdir, realpath, rm} from 'node:fs/promises'
 import {tmpdir} from 'node:os'
-import {join, resolve} from 'node:path'
-import {Readable} from 'node:stream'
-import {apply, Config, inject} from '../index.js'
-
-const ROUTE_PATH = '/local-assets/api/dispatch'
-const PORT = 43123
-const MAX_BODY_BYTES = 2 * 1024 * 1024
-const OWNER = Object.freeze({principal: Object.freeze({kind: 'owner'})})
-const TOOL_NAMES = ['asset_catalog', 'asset_search', 'asset_read', 'asset_plan', 'asset_commit']
-
-function makeContext(services = ['tools', 'skills', 'webServer']) {
-  const state = {tools: new Map(), skills: new Map(), routes: new Map(), disposers: []}
-  const has = name => services.includes(name)
-  const ctx = {
-    tools: has('tools') ? {
-      register(definition) {
-        assert.ok(!state.tools.has(definition.name), `duplicate tool ${definition.name}`)
-        state.tools.set(definition.name, definition)
-        return () => state.tools.delete(definition.name)
-      },
-    } : undefined,
-    skills: has('skills') ? {
-      register(skill) {
-        assert.ok(!state.skills.has(skill.name), `duplicate skill ${skill.name}`)
-        state.skills.set(skill.name, skill)
-        return () => state.skills.delete(skill.name)
-      },
-    } : undefined,
-    webServer: has('webServer') ? {
-      protocol: 'http:',
-      port: PORT,
-      register(route) {
-        assert.ok(!state.routes.has(route.path), `duplicate route ${route.path}`)
-        state.routes.set(route.path, route)
-        return () => state.routes.delete(route.path)
-      },
-    } : undefined,
-    effect(body) {
-      const disposer = body()
-      if (typeof disposer === 'function') state.disposers.push(disposer)
-      return disposer
-    },
-    inject(names, callback) {
-      if (names.every(name => ctx[name])) callback(ctx)
-    },
-  }
-  return {ctx, state}
-}
-
-async function disposeState(state) {
-  for (const disposer of state.disposers.splice(0).reverse()) await disposer()
-}
-
-async function fixture(t, profile) {
-  const parent = await realpath(tmpdir())
-  const base = await mkdtemp(join(parent, 'local-assets-host-'))
-  const root = join(base, 'assets')
-  await mkdir(root)
-  const {ctx, state} = makeContext()
-  ctx.get = name => name === 'profileContext' && profile ? {name: profile} : undefined
-  apply(ctx, {root, agentLibraries: ['ideas', 'experience']})
-  let closed = false
-  const cleanup = async () => {
-    if (closed) return
-    closed = true
-    await disposeState(state)
-    await rm(base, {recursive: true, force: true})
-  }
-  t.after(cleanup)
-  return {base, root, state, cleanup}
-}
-
-function response() {
-  return {
-    statusCode: undefined,
-    headers: undefined,
-    body: '',
-    writableEnded: false,
-    destroyed: false,
-    writeHead(status, headers) {
-      this.statusCode = status
-      this.headers = headers
-      return this
-    },
-    end(chunk) {
-      if (chunk !== undefined && chunk !== null) this.body += String(chunk)
-      this.writableEnded = true
-      return this
-    },
-  }
-}
-
-async function post(state, payload, options = {}) {
-  const raw = options.raw !== undefined ? options.raw : JSON.stringify(payload)
-  const headers = {
-    host: `127.0.0.1:${PORT}`,
-    origin: `http://127.0.0.1:${PORT}`,
-    'content-type': 'application/json',
-    'x-local-assets-request': '1',
-    'sec-fetch-site': 'same-origin',
-    'content-length': String(Buffer.byteLength(raw)),
-  }
-  for (const [name, value] of Object.entries(options.headers ?? {})) {
-    if (value === undefined) delete headers[name]
-    else headers[name] = value
-  }
-  const req = Readable.from(raw.length ? [Buffer.from(raw)] : [])
-  req.method = options.method ?? 'POST'
-  req.url = ROUTE_PATH
-  req.headers = headers
-  req.socket = options.remoteAddress === null ? {} : {remoteAddress: options.remoteAddress ?? '127.0.0.1'}
-  const peer = 'peer' in options ? options.peer : OWNER
-  const route = state.routes.get(ROUTE_PATH)
-  assert.ok(route, 'bridge route is not registered')
-  const res = response()
-  await route.handler(req, res, peer)
-  let body = null
-  if (res.body) {
-    try {
-      body = JSON.parse(res.body)
-    } catch {
-      body = undefined
-    }
-  }
-  return {status: res.statusCode, headers: res.headers, body, raw: res.body}
-}
+import {join,resolve} from 'node:path'
+import {apply,Config,inject} from '../index.js'
+import {makeContext,disposeState,fixture,post,ROUTE_PATH,PORT,MAX_BODY_BYTES,OWNER} from './host-fixture.js'
+const TOOL_NAMES = ['asset_catalog', 'asset_tags', 'asset_search', 'asset_read', 'asset_plan', 'asset_commit']
+const DEFAULT_IDS = ['experience','tools','materials','ideas','market','insights']
 
 test('initial setup uses only the owner config editor, never adopts unrelated data or prior grants',async t=>{
   const {base,root}=await fixture(t)
@@ -142,15 +20,30 @@ test('initial setup uses only the owner config editor, never adopts unrelated da
   assert.equal((await setup(base)).status,400)
   assert.equal(row.root,undefined)
   assert.equal((await setup(root)).status,200)
-  assert.deepEqual(row,{root,agentLibraries:[]})
+  assert.deepEqual(row,{root,agentLibraries:DEFAULT_IDS})
   assert.equal((await setup(root)).status,400)
+})
+
+test('only an owner can edit one host grant and stale edits are refused',async t=>{
+  const {root}=await fixture(t)
+  const {ctx,state}=makeContext();t.after(()=>disposeState(state))
+  let row={root,agentLibraries:['ideas','tools']}
+  ctx.fiber={entry:{id:'synthetic'}}
+  ctx.get=name=>name==='configEditor'?{edit(entry,change){assert.equal(entry,ctx.fiber.entry);row=change(row)}}:undefined
+  apply(ctx,row)
+  const {configVersion}= (await post(state,{action:'catalog',input:{}})).body.result
+  const request={action:'authorize',input:{configVersion,id:'ideas',previous:'propose',level:'discover'}}
+  assert.equal((await post(state,request,{peer:null})).status,403)
+  assert.equal((await post(state,request)).status,200)
+  assert.deepEqual(row,{root,agentLibraries:{ideas:'discover',tools:'propose'}})
+  assert.equal((await post(state,request)).status,400)
 })
 
 test('Host Config validates root, bindings and agentLibraries through Standard Schema', () => {
   const schema = Config['~standard']
   assert.equal(schema.version, 1)
   assert.equal(schema.vendor, 'dsh-local-assets')
-  assert.deepEqual(schema.validate(undefined), {value: {bindings: {}, agentLibraries: []}})
+  assert.deepEqual(schema.validate(undefined), {value: {bindings: {}, agentLibraries: DEFAULT_IDS}})
 
   const temp = resolve(tmpdir())
   const root = join(temp, 'local-assets-config-root')
@@ -194,7 +87,7 @@ test('Host Config validates root, bindings and agentLibraries through Standard S
   assert.match(hint, /绝对目录/)
 })
 
-test('apply registers the five Agent tools and runtime skill asset-manager, then disposes cleanly', async t => {
+test('apply registers the six Agent tools and runtime skill asset-manager, then disposes cleanly', async t => {
   assert.deepEqual(inject, [])
   const {state, cleanup} = await fixture(t)
 
@@ -211,7 +104,7 @@ test('apply registers the five Agent tools and runtime skill asset-manager, then
   assert.deepEqual(Object.keys(state.tools.get('asset_catalog').parameters.properties), [])
   assert.deepEqual(
     Object.keys(state.tools.get('asset_plan').parameters.properties).sort(),
-    ['category', 'id', 'op', 'patch', 'version'],
+    ['alternativeLibrary','candidateTags','category','classificationReason','dedupToken','existingTags','id','library','op','patch','relatedAssets','version'],
   )
   assert.equal(state.tools.get('asset_plan').parameters.properties.patch.additionalProperties, false)
   for (const key of ['storage', 'entry', 'sourceFile', 'evidence']) {
@@ -295,6 +188,7 @@ test('owner bridge initializes, drives Agent proposal, requires user confirmatio
   assert.equal(agentCatalog.configVersion, undefined)
 
   const plan = await tool('asset_plan').execute({
+    dedupToken:(await tool('asset_search').execute({groups:['桥接','测试'],tags:['桥接']})).dedupToken,
     op: 'create',
     patch: {name: '桥接测试', library: 'ideas', tags: ['桥接']},
   })
@@ -346,6 +240,7 @@ test('owner bridge initializes, drives Agent proposal, requires user confirmatio
 
   // A user-only operation works through the owner bridge and clears a pending proposal.
   const rejectedPlan = await tool('asset_plan').execute({
+    dedupToken:(await tool('asset_search').execute({groups:['拒绝','提案'],tags:['桥接']})).dedupToken,
     op: 'create',
     patch: {name: '待拒绝提案', library: 'ideas'},
   })

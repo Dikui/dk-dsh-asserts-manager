@@ -265,7 +265,9 @@ function validateConfig(value) {
   const checkRule = (rule, library) => {
     if (!isPlainObject(rule)) fail('STORE_VALIDATION', '规范必须是对象')
     const keys = ['instructions', 'permissions', 'required', ...(library ? ['id', 'name'] : [])].sort()
-    const own = Object.keys(rule).sort()
+    const optional = library ? ['level','examples','dimensions','seeds'] : ['level','tagPolicy','dedup']
+    const own = Object.keys(rule).filter(k=>!optional.includes(k)).sort()
+    if (hasOwn(rule,'level') && !['none','discover','search','read','propose'].includes(rule.level)) fail('STORE_VALIDATION','权限档位无效')
     if (keys.length !== own.length || keys.some((key, i) => key !== own[i])) {
       fail('STORE_VALIDATION', library ? '库规范字段不完整' : '全局规范字段不完整')
     }
@@ -617,7 +619,7 @@ async function withLock(name, fn) {
   }
 }
 
-async function createAsset(rootDir, rel, relSegments, rawMeta, attachment) {
+async function createAsset(rootDir, rel, relSegments, rawMeta, attachment, prepare) {
   let meta = normalizeMeta(rawMeta, rel, relSegments)
   if (hasOwn(meta, 'evidence')) {
     fail('STORE_VALIDATION', 'evidence 只能由证据检查生成')
@@ -709,6 +711,7 @@ async function createAsset(rootDir, rel, relSegments, rawMeta, attachment) {
       if (name === 'asset.yaml') continue
       await rename(join(stage, name), join(finalDir, name))
     }
+    if (prepare) await prepare(sha256(bytes))
     await rename(join(stage, 'asset.yaml'), join(finalDir, 'asset.yaml'))
     createdFinal = false
     return {meta: parsed, rel: rel, version: sha256(bytes)}
@@ -721,7 +724,7 @@ async function createAsset(rootDir, rel, relSegments, rawMeta, attachment) {
   }
 }
 
-async function updateAsset(rootDir, rel, relSegments, rawMeta, expectedVersion) {
+async function updateAsset(rootDir, rel, relSegments, rawMeta, expectedVersion, prepare) {
   const current = await loadAt(rootDir, rel, relSegments)
   if (current.version !== expectedVersion) {
     fail('STORE_CONFLICT', '资产已被修改，version 不匹配')
@@ -755,6 +758,7 @@ async function updateAsset(rootDir, rel, relSegments, rawMeta, expectedVersion) 
       fail('STORE_CONFLICT', '资产已被修改，version 不匹配')
     }
     const assetDir = join(rootDir, ...relSegments)
+    if (prepare) await prepare(sha256(bytes))
     await rename(temp, join(assetDir, 'asset.yaml'))
   } catch (error) {
     if (error instanceof StoreError) throw error
@@ -769,7 +773,7 @@ async function updateAsset(rootDir, rel, relSegments, rawMeta, expectedVersion) 
  * Create an asset (version absent; never overwrites), or compare-and-replace
  * metadata (version = raw manifest SHA-256). Attachments are create-only.
  */
-export async function publish(root, input) {
+export async function publish(root, input, prepare) {
   if (!isPlainObject(input)) fail('STORE_VALIDATION', 'publish 参数必须是对象')
   const keys = Object.keys(input)
   if (keys.some(key => !['attachment', 'meta', 'rel', 'version'].includes(key))) {
@@ -791,8 +795,53 @@ export async function publish(root, input) {
   // from racing from "directory" to "asset package" under another publish.
   const key = `${rootDir}\0asset`
   return withLock(key, () => version === undefined
-    ? createAsset(rootDir, rel, relSegments, input.meta, attachment)
-    : updateAsset(rootDir, rel, relSegments, input.meta, version))
+    ? createAsset(rootDir, rel, relSegments, input.meta, attachment, prepare)
+    : updateAsset(rootDir, rel, relSegments, input.meta, version, prepare))
+}
+
+// A single writer per root, including distinct service instances in this process.
+export const serializeRoot = (root,fn) => withLock(`${root}\0service`,fn)
+const TAG_BYTES = 8 * 1024 * 1024
+async function writeTags(root, record) {
+  const {system,tmp}=await ensureSystemDirs(await safeRoot(root))
+  const bytes=Buffer.from(JSON.stringify(record))
+  if (bytes.length>TAG_BYTES) fail('STORE_TOO_LARGE','词表过大')
+  const temp=await writeTemp(tmp,'vocabulary',bytes)
+  try { await rename(temp,join(system,'tags.json')) }
+  finally { await rm(temp,{force:true}).catch(()=>{}) }
+}
+export async function readTags(root) {
+  const system=await childDirectory(await safeRoot(root),'.system',{canonical:true})
+  const file=join(system,'tags.json')
+  if (!await optionalLstat(file)) return null
+  const {current,prepared}=JSON.parse(decodeText(await readRegularBytes(file,TAG_BYTES,{baseDir:system})))
+  if (!current || !Array.isArray(current.tags)) fail('STORE_VALIDATION','词表格式无效')
+  if (!prepared) return current
+  // The manifest rename is the commit point. Never infer success from a partial directory.
+  let version=null
+  try { version=(await load(root,prepared.rel)).version }
+  catch(e) { if(e.code!=='STORE_NOT_FOUND') throw e }
+  const resolved=version===prepared.version?prepared.next:version===prepared.before?current:null
+  if(!resolved)fail('STORE_CONFLICT','词表事务对应的资产已在外部变更，请核对清单')
+  // Finish recovery before another update can advance the same manifest again.
+  await saveTags(root,resolved)
+  return resolved
+}
+export const saveTags=(root,current)=>writeTags(root,{current})
+export async function publishWithTags(root,input,current,next) {
+  if (JSON.stringify(current)===JSON.stringify(next)) return publish(root,input)
+  let staged=false
+  try {
+    await publish(root,input,async version=>{
+      await writeTags(root,{current,prepared:{rel:input.rel,before:input.version??null,version,next}})
+      staged=true
+    })
+  } catch(error) {
+    if(staged) await saveTags(root,current).catch(()=>{}) // readTags also resolves an interrupted rollback
+    throw error
+  }
+  // Compaction is optional; a prepared record is already durable and readable.
+  await saveTags(root,next).catch(()=>{})
 }
 
 /**

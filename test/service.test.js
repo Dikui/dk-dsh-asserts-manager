@@ -17,12 +17,17 @@ async function setup(t){
   return {u,d,root,base,catalog,add}
 }
 const idea={library:'ideas',name:'演示工具',tags:['视频','电商'],notes:'保持原值'}
+async function propose(d){
+  const {dedupToken}=await d('search',{groups:['演示','工具'],tags:idea.tags})
+  return d('plan',{op:'create',patch:idea,dedupToken})
+}
 test('owner catalog adds insights once without changing existing rules or agent access',async t=>{
   const {root,u,d,add,catalog}=await setup(t)
   const file=join(root,'.system','catalog.json'), config=JSON.parse(await readFile(file,'utf8'))
   config.libraries=config.libraries.filter(l=>l.id!=='insights')
   config.libraries[0].instructions='保留已有规则'
   config.libraries[0].permissions.plan=false
+  config.libraries[0].level='read'
   await rename(join(root,'insights'),join(root,'unused'))
   await writeFile(file,JSON.stringify(config))
   await d('catalog')
@@ -65,7 +70,7 @@ test('reference authorization is machine-local and not transferred to agents by 
 })
 test('agent plan requires a separate user commit, resubmission returns receipt',async t=>{
   const {d,u,catalog}=await setup(t);assert.equal(catalog.libraries.length,6)
-  const p=await d('plan',{op:'create',patch:idea});await assert.rejects(d('commit',p))
+  const p=await propose(d);await assert.rejects(d('commit',p))
   p.after.name='改变已预览内容';const r=await u('commit',p);assert.equal(r.indexed,true)
   assert.deepEqual(await d('commit',p),r);assert.equal((await d('search',{tags:['视频','电商']})).items[0].meta.name,idea.name)
   assert.equal((await d('search',{tags:['视频','其他']})).total,0)
@@ -82,8 +87,8 @@ test('concurrent plans do not overwrite each other; fields omitted are preserved
   await u('commit',await u('plan',{op:'update',id,version:row.version,patch:{notes:''}}));assert.equal((await u('read',{id})).meta.notes,'')
 })
 test('policy revisions expire pending plans; global limits cannot be relaxed',async t=>{
-  const {u,d,catalog}=await setup(t);const p=await d('plan',{op:'create',patch:idea})
-  const global={...catalog.global,required:['source'],permissions:{search:true,read:false,plan:false}}
+  const {u,d,catalog}=await setup(t);const p=await propose(d)
+  const global={...catalog.global,required:['source'],level:'search'}
   await u('configure',{global,configVersion:catalog.configVersion});await assert.rejects(u('commit',p))
   await assert.rejects(d('plan',{op:'create',patch:idea}));await assert.rejects(u('plan',{op:'create',patch:{...idea,lifecycle:'active'}}))
   await assert.rejects(u('configure',{global,configVersion:catalog.configVersion}))
@@ -93,7 +98,7 @@ test('policy revisions expire pending plans; global limits cannot be relaxed',as
 test('logs with missing attachments stay partial and restricted even on explicit read',async t=>{
   const {u,d,add,base,root}=await setup(t);const sourceFile=join(base,'session.zip')
   const bytes=zipSync({'session.v4.jsonl':strToU8('private'),'attachments-missing.txt':strToU8('missing')});await writeFile(sourceFile,bytes)
-  const {id,rel}=await add({library:'experience',name:'纠偏',lifecycle:'active'},{sourceFile,evidence:true})
+  const {id,rel}=await add({library:'experience',name:'纠偏',lifecycle:'active',tags:['排障'],summary:'排查',notes:'已解决',status:'完成',source:'日志'},{sourceFile,evidence:true})
   const row=await u('read',{id});assert.equal(row.meta.evidence.completeness,'partial');await assert.rejects(d('read',{id,content:true}))
   assert.deepEqual(await readFile(join(root,rel,'evidence/session.zip')),Buffer.from(bytes))
   assert.equal(JSON.parse(await readFile(join(root,rel,'evidence/manifest.json'))).missing,true)

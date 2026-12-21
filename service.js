@@ -3,25 +3,22 @@ import {basename,join,isAbsolute,resolve,parse} from 'node:path'
 import {constants as fs} from 'node:fs'
 import {lstat,realpath,mkdir,open,readdir} from 'node:fs/promises'
 import {Catalog} from './catalog.js'
-import {load,publish,atomicConfig,readEntry} from './store.js'
+import {load,publishWithTags,atomicConfig,readEntry,serializeRoot,readTags,saveTags} from './store.js'
+import {fields,builtinIds,levels,flags,rank,grant,policy,presets,upgrade} from './rules.js'
+import {initialize,lookup,canonical,visible,queryTags,normalizePlan,resolveTags,key,manage} from './tags.js'
 
-const fields=['tags','summary','status','source','notes']
 const actions=['search','read','plan']
-const flags={search:true,read:true,plan:true}
-const insights={id:'insights',name:'认知库',instructions:'收录个人理解、观点、思维模型、团队讨论与头脑风暴记录。以未来行动为主的创意归灵感库，以实践结果为主的复盘归经验库。',required:[],permissions:flags}
-const preset={experience:'经验库',tools:'工具库',materials:'素材库',ideas:'灵感库',market:'市场库'}
-const defaults={schema_version:1,global:{instructions:'',required:[],permissions:flags},
-  libraries:[...Object.entries(preset).map(([id,name])=>({id,name,instructions:'',required:[],permissions:flags})),insights]}
 const digest=b=>createHash('sha256').update(b).digest('hex')
 const check=(ok,msg='参数不合法')=>{if(!ok) throw Error(msg)}
 const slug=s=>typeof s==='string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(s) && s.length<=80
 const text=(s,n=4096)=>typeof s==='string' && s.length<=n && !s.includes('\0')
 function rule(r,library=false){
   check(r && text(r.instructions) && Array.isArray(r.required) && r.required.every(k=>fields.includes(k)) &&
-    actions.every(k=>typeof r.permissions?.[k]==='boolean'),'规范格式不正确')
+    (r.level!==undefined || actions.every(k=>typeof r.permissions?.[k]==='boolean')),'规范格式不正确')
+  const n=rank(r.level??r.permissions)
   if(library) check(slug(r.id) && text(r.name,100) && r.name.trim(),'库标识或名称不正确')
   return {...(library?{id:r.id,name:r.name}:{}),instructions:r.instructions, required:[...new Set(r.required)],
-    permissions:Object.fromEntries(actions.map(k=>[k,r.permissions[k]]))}
+    level:levels[n],permissions:flags(n)}
 }
 async function directory(path,create=false){
   if(create) await mkdir(path,{mode:0o700}).catch(e=>{if(e.code!=='EEXIST')throw e})
@@ -74,9 +71,28 @@ function patchMeta(base,patch,create){
   return m
 }
 
-export function createService({root,bindings={},agentLibraries=[]}={}){
+function required(after,lib,evidence){
+  if(after.lifecycle!=='active')return
+  for(const k of lib.required)check(k==='tags'?after.tags.length:after[k]?.trim(),`缺少必填字段 ${k}`)
+  if(lib.id==='experience')check(evidence||after.evidence,'经验库正式记录需要原件。请新建附带日志 ZIP 的记录，核对后再归档无原件草稿。')
+}
+
+function ownerView(p,state){
+  const view=structuredClone(p.view), map=lookup(state.tags)
+  // Resolve hidden or concurrently created names only on the owner's side.
+  view.candidateTags=view.candidateTags.filter(t=>{
+    const known=map.get(key(t.name))
+    if(!known)return true
+    if(!view.existingTags.includes(known.name))view.existingTags.push(known.name)
+    return false
+  })
+  view.after.tags=canonical(view.after.tags,map)
+  return view
+}
+
+export function createService({root,bindings={},agentLibraries=builtinIds}={}){
   let catalog, issues=[], indexedRevision, queue=Promise.resolve()
-  const pending=new Map(), receipts=new Map()
+  const pending=new Map(), receipts=new Map(), searches=new Map()
   async function refresh(c,revision){
     indexedRevision=undefined
     catalog??=new Catalog(root)
@@ -88,29 +104,27 @@ export function createService({root,bindings={},agentLibraries=[]}={}){
     check(user||actor==='agent','未知调用者')
     if(!root && action==='catalog')return {configured:false,libraries:[],issues:[],pending:[]}
     check(root&&isAbsolute(root)&&resolve(root)===root&&root!==parse(root).root,'请先设置专用资产根目录')
-    check(user||['catalog','search','read','plan','commit'].includes(action),'仅用户可操作')
-    if(!user && !agentLibraries.length)return action==='catalog'?{configured:true,libraries:[],issues:[],pending:[]} : Promise.reject(Error('未授权资产库'))
+    check(user||['catalog','tags','search','read','plan','commit'].includes(action),'仅用户可操作')
     await directory(root)
     if(user && action==='catalog' && (await readdir(root)).every(x=>x==='.DS_Store')){
       await directory(join(root,'.system'),true)
-      await atomicConfig(root,defaults,null)
-      for(const l of defaults.libraries)await directory(join(root,l.id),true)
+      await atomicConfig(root,upgrade(),null)
     }
     let {c,revision}=await readConfig(root)
-    if(user && action==='catalog' && !c.libraries.some(l=>l.id===insights.id)){
-      await directory(join(root,insights.id),true)
-      c.libraries.push(structuredClone(insights))
-      try{revision=await atomicConfig(root,c,revision)}catch(error){
-        if(error.code!=='STORE_CONFLICT')throw error
-        ;({c,revision}=await readConfig(root))
-        if(!c.libraries.some(l=>l.id===insights.id))throw error
+    const original=JSON.stringify(c)
+    upgrade(c)
+    if(user && action==='catalog'){
+      for(const id of builtinIds)await directory(join(root,id),true)
+      if(original!==JSON.stringify(c)){
+        revision=await atomicConfig(root,c,revision);pending.clear()
       }
-      pending.clear()
     }
-    const effective=c.libraries.map(l=>({...l,required:[...new Set([...c.global.required,...l.required])],
-      permissions:Object.fromEntries(actions.map(k=>[k,c.global.permissions[k]&&l.permissions[k]]))}))
-    const allowed=effective.filter(l=>user || (agentLibraries.includes(l.id)&&l.permissions.search))
-    const ids=allowed.map(l=>l.id)
+    const effective=c.libraries.map(l=>{
+      const n=Math.min(rank(c.global.level),rank(l.level),grant(agentLibraries,l.id))
+      return {...l,required:[...new Set([...c.global.required,...l.required])],level:levels[n],permissions:flags(n)}
+    })
+    const allowed=effective.filter(l=>user||l.level!=='none')
+    const ids=allowed.filter(l=>user||l.permissions.search).map(l=>l.id)
     const authorize=(id,key)=>{const l=allowed.find(x=>x.id===id);check(l&&(user||l.permissions[key]),'资产不可用或无权访问');return l}
     for(const [token,p] of pending)if(Date.parse(p.view.expiresAt)<=Date.now())pending.delete(token)
     if(action==='configure'){
@@ -118,37 +132,108 @@ export function createService({root,bindings={},agentLibraries=[]}={}){
       if(input.library){
         const l=rule(input.library,true), i=c.libraries.findIndex(x=>x.id===l.id)
         if(i<0){await directory(join(root,l.id),true);c.libraries.push(l)}else c.libraries[i]={...c.libraries[i],...l}
-      }else c.global={...c.global,...rule(input.global)}
+      }else {
+        const {tagPolicy,dedup}=input.global
+        c.global={...c.global,...rule(input.global),tagPolicy:{allowCandidateTags:tagPolicy?.allowCandidateTags??c.global.tagPolicy.allowCandidateTags,
+          visibility:tagPolicy?.visibility??c.global.tagPolicy.visibility},dedup:{enabled:dedup?.enabled??c.global.dedup.enabled}}
+        upgrade(c)
+      }
       check(Buffer.byteLength(JSON.stringify(c,null,2))<1024**2,'库配置过大')
-      await atomicConfig(root,c,revision);pending.clear();return {ok:true}
+      await atomicConfig(root,c,revision);pending.clear();searches.clear();return {ok:true}
     }
     if(action==='reject'){check(pending.delete(input.token),'提案不存在');return {ok:true}}
     if(action==='rebuild')return refresh(c,revision)
-    if(action==='catalog'&&!user)return {configured:true,global:c.global,libraries:allowed,issues:[],pending:[]}
     if(action==='commit'&&receipts.has(input.token)){
       const r=receipts.get(input.token);authorize(r.library,'plan');return r.result
     }
     if(action==='commit')check(user,'请在资产中心确认后再查询回执')
-    if(indexedRevision!==revision||action==='commit')await refresh(c,revision)
-    if(action==='catalog')return {configured:true,global:c.global,libraries:c.libraries,bindingKeys:Object.keys(bindings),configVersion:revision,issues,pending:[...pending.values()].map(p=>p.view)}
+    if(!user&&!ids.length&&action!=='catalog')throw Error('未授权检索资产库')
+    if(indexedRevision!==revision||action==='commit'||action==='manageTags')await refresh(c,revision)
+    let state=await readTags(root)
+    if(!state){
+      state=initialize(catalog.search({}).items)
+      if(user)await saveTags(root,state)
+    }
+    check(state.seedVersion===1,'不支持的词表版本')
+    const vocabulary=user?state.tags:visible(state.tags,ids,c.global.tagPolicy.visibility)
+    const map=lookup(vocabulary), all=lookup(state.tags)
+    const project=names=>canonical(names.filter(n=>user||map.has(key(n))),map)
+    const global={...c.global,...policy(c.global,vocabulary.length)}
+    const tagVersion=digest(JSON.stringify(state))
+    if(action==='catalog'){
+      if(!user)return {configured:true,global,libraries:allowed.map(({id,name,level,required,instructions,dimensions,examples})=>({id,name,level,required,instructions,dimensions,examples}))}
+      return {configured:true,global,libraries:c.libraries,hostLevels:Object.fromEntries(effective.map(l=>[l.id,levels[grant(agentLibraries,l.id)]])),
+        recommendedInsights:presets.find(l=>l.id==='insights').instructions,bindingKeys:Object.keys(bindings),configVersion:revision,issues,
+        tagNames:state.tags.map(t=>t.name),pending:[...pending.values()].map(p=>ownerView(p,state))}
+    }
+    if(action==='tags'){
+      if(input.library)authorize(input.library,'search')
+      const rows=user||input.includeStats||vocabulary.length>150?catalog.search({allowedLibraries:ids}).items:[]
+      return {...queryTags(vocabulary,rows,input,user),...(user?{tagVersion}:{})}
+    }
+    if(action==='manageTags'){
+      check(input.tagVersion===tagVersion,'词表已更新，请刷新')
+      if(['cleanup','delete'].includes(input.op))check(!issues.length,'存在未核实的资产，请先修复索引问题')
+      const result=manage(state,input,catalog.search({}).items,ids)
+      if(!input.preview){await saveTags(root,state);pending.clear();searches.clear()}
+      return result
+    }
     if(action==='search'){
-      const {q,library,tags,status,source,category,lifecycle,offset}=input
-      const result=catalog.search({q,library,tags,status,source,category,lifecycle,offset,limit:Math.min(user?100:20,Math.max(1,Number(input.limit)||20)),discoveryOnly:!user,allowedLibraries:ids})
-      if(user)return result
+      const {q,library,tags,status,source,category,lifecycle,offset,groups}=input
+      if(groups!==undefined)check(Array.isArray(groups)&&groups.length>=2&&groups.length<=3&&groups.every(g=>text(g,100)&&g.trim())&&new Set(groups.map(g=>g.trim().toLowerCase())).size===groups.length&&Array.isArray(tags)&&tags.length&&tags.length<=64&&[q,library,status,source,category,lifecycle,offset].every(v=>v===undefined),'查重请提供 2～3 组不同核心词及标签，不加范围过滤')
+      function expand(word,partial=false){
+        if(partial&&word.length>80)return []
+        const k=key(word), t=map.get(k)
+        if(!partial&&!t)return user?[k]:['']
+        const found=partial?vocabulary.filter(x=>[x.name,...x.aliases].some(n=>key(n).includes(k))):[t]
+        return [...new Set(found.flatMap(x=>[x.name,...x.aliases,...(x.redirects??[])]).map(key))]
+      }
+      const result=catalog.search({q,library,groups,expand,tags:groups?undefined:tags,anyTags:tags,status,source,category,lifecycle,offset,limit:Math.min(user?100:20,Math.max(1,Number(input.limit)||20)),discoveryOnly:!user,allowedLibraries:ids})
+      if(user){for(const r of result.items)r.meta.tags=project(r.meta.tags);return result}
       const items=[]
       for(const row of result.items){
         const {id,name,library,tags,summary,status,lifecycle}=row.meta
-        try{if((await load(root,row.rel)).version===row.version && ids.includes(library))items.push({meta:{id,name,library,tags:tags?.slice(0,10),summary:summary?.slice(0,300),status,lifecycle},version:row.version})}catch{/* stale: omit */}
+        try{if((await load(root,row.rel)).version===row.version && ids.includes(library))items.push({meta:{id,name,library,tags:project(tags).slice(0,10),summary:summary?.slice(0,300),status,lifecycle},version:row.version})}catch{/* stale: omit */}
       }
-      return {items,total:result.total}
+      if(!groups)return {items,total:result.total}
+      const id=randomUUID()
+      searches.set(id,{items,revision,expires:Date.now()+600000})
+      if(searches.size>256)searches.delete(searches.keys().next().value)
+      return {items,total:result.total,dedupToken:id}
     }
-    if(action==='commit'){
+    if(action==='commit'||action==='preview'){
       const p=pending.get(input.token);check(p&&revision===p.revision&&Date.parse(p.view.expiresAt)>Date.now(),'提案已过期或规范已变更')
-      const {after,rel}=p.view
-      if(p.version)check(catalog.get(after.id)?.rel===rel,'资产已移动或冲突')
+      const view=ownerView(p,state), next=structuredClone(state)
+      let {after,rel}=view, version=p.version
+      const {targetLibrary,updateId,decisions}=input.review??{}
+      if(targetLibrary||updateId)check(view.op==='create'&&!p.attachment&&after.storage.mode==='managed'&&!after.entry&&!(targetLibrary&&updateId),'该提案不能切换目标')
+      if(targetLibrary){
+        check(targetLibrary===view.alternativeLibrary,'备选库无效')
+        after.library=targetLibrary;rel=[targetLibrary,...rel.split('/').slice(1)].join('/')
+      }
+      if(updateId){
+        const hit=view.relatedAssets.find(a=>a.id===updateId&&a.canUpdate)
+        const current=catalog.get(updateId)
+        check(hit&&current&&current.version===hit.version,'相似记录已变更或不允许更新')
+        const original=(await load(root,current.rel))
+        check(original.version===hit.version,'原资产已修改，请重新查重')
+        const {library,lifecycle,storage,entry,tags,...changes}=p.patch
+        view.before=original.meta;view.op='update';rel=current.rel;version=original.version
+        after=patchMeta(original.meta,changes,false);after.updated_at=view.after.updated_at
+      }
+      if(p.withTags){
+        const names=canonical([...resolveTags(next.tags,p.view,after.library,decisions),...p.retained],lookup(next.tags))
+        after.tags=updateId?[...new Set([...canonical(after.tags,all),...names])]:names
+        check(after.tags.length<=64,'标签超过 64 个')
+      }
+      const dest=authorize(after.library,'plan')
+      if(p.agent)check(dest.permissions.plan,'目标库无提案权限')
+      if(version)check(catalog.get(after.id)?.rel===rel,'资产已移动或冲突')
       else check(!catalog.get(after.id),'资产 ID 已存在')
+      if(action==='preview')return {...view,after,rel}
+      required(after,dest,p.attachment?.evidence)
       const {revision:latest}=await readConfig(root);check(latest===revision,'规范已更新')
-      await publish(root,{rel,meta:after,version:p.version,attachment:p.attachment})
+      await publishWithTags(root,{rel,meta:after,version,attachment:p.attachment},state,next)
       pending.delete(input.token)
       const result={id:after.id,rel,indexed:false}
       receipts.set(input.token,{library:after.library,result});if(receipts.size>256)receipts.delete(receipts.keys().next().value)
@@ -163,8 +248,9 @@ export function createService({root,bindings={},agentLibraries=[]}={}){
       check(current.meta.id===input.id && current.meta.library===row.rel.split('/')[0] && current.version===row.version,'资产已变更，请重建索引')
       row={...row,...current}
     }
-    const lib=authorize(create?input.patch?.library:row.meta.library,action==='read'?'read':'plan')
+    const lib=authorize(create?(input.library??input.patch?.library):row.meta.library,action==='read'?'read':'plan')
     if(action==='read'){
+      row.meta.tags=project(row.meta.tags)
       if(input.content){check(!row.meta.evidence && !row.rel.startsWith('experience/') && (user||row.meta.storage.mode==='managed'),'原件或外部内容不可通过此入口读取');row.text=await readEntry(root,row,bindings)}
       if(!user){delete row.rel;delete row.meta.evidence;delete row.meta.storage}
       return row
@@ -177,7 +263,22 @@ export function createService({root,bindings={},agentLibraries=[]}={}){
     check(pending.size<100,'待确认提案过多')
     const now=new Date().toISOString(), id=create?randomUUID():row.meta.id
     const base=create?{id,schema_version:1,created_at:now,tags:[],storage:{mode:'managed'},lifecycle:'inbox'}:row.meta
-    const patch=input.patch??{}
+    const patch={...input.patch}
+    check((input.library===undefined||input.library===lib.id)&&(!create||patch.library===undefined||patch.library===lib.id),'所属库不一致')
+    if(create)patch.library=lib.id
+    if(!user)check(!('storage' in patch||'entry' in patch),'Agent 仅能新建描述')
+    const {alternativeLibrary,classificationReason='',relatedAssets=[]}=input
+    if(alternativeLibrary!==undefined){check(create&&alternativeLibrary!==lib.id&&!input.sourceFile,'备选库无效');authorize(alternativeLibrary,'plan')}
+    check(text(classificationReason,1000)&&Array.isArray(relatedAssets)&&relatedAssets.length<=20,'分类说明或相似记录无效')
+    const withTags=create||Object.hasOwn(patch,'tags')||input.existingTags!==undefined||input.candidateTags!==undefined
+    const normalized=normalizePlan(input,vocabulary,user?64:global.tagPolicy.effectiveMax)
+    // A replacement of the visible tags must not remove the owner's hidden bindings.
+    const retained=user||create?[]:base.tags.filter(n=>!map.has(key(n)))
+    if(withTags)patch.tags=[...normalized.existingTags,...normalized.candidateTags.map(t=>t.name),...retained]
+    const dedup=searches.get(input.dedupToken)
+    if(!user&&global.dedup.enabled&&(create||input.op==='update')){
+      check(dedup&&dedup.revision===revision&&dedup.expires>Date.now(),'请先用 asset_search 的 groups 和 tags 查重，并传入有效 dedupToken')
+    }
     if(['archive','restore','promote'].includes(input.op))check(!Object.keys(patch).length)
     if(create)check(patch.lifecycle!=='archived','不能直接创建已归档资产')
     if(input.op==='promote')check(base.lifecycle==='inbox','仅收集箱可正式入库')
@@ -187,10 +288,7 @@ export function createService({root,bindings={},agentLibraries=[]}={}){
     if(input.op==='archive')after.lifecycle='archived'
     if(input.op==='restore')after.lifecycle='inbox'
     if(input.op==='promote')after.lifecycle='active'
-    if(after.lifecycle==='active'){
-      for(const k of lib.required)check(k==='tags'?after.tags.length:after[k]?.trim(),`缺少必填字段 ${k}`)
-      if(lib.id==='experience')check(input.evidence||after.evidence,'经验库正式记录需要原件。请新建附带日志 ZIP 的记录，核对后再归档无原件草稿。')
-    }
+    required(after,lib,input.evidence)
     const category=input.category||'';check(!category||(text(category,256)&&category.split('/').every(slug)),'分类目录格式不正确')
     const rel=create?[lib.id,category,id].filter(Boolean).join('/'):row.rel
     const warnings=[]
@@ -201,18 +299,33 @@ export function createService({root,bindings={},agentLibraries=[]}={}){
       if(input.evidence){delete after.entry;warnings.push('原始 ZIP 受限，仅检查目录与缺件标记，不能证明完整。')}
       else after.entry=`content/${attachment.name}`
     }
-    if(create&&catalog.search({q:after.name,allowedLibraries:ids,discoveryOnly:!user,limit:1}).total)warnings.push('可能存在同名资产，请先核对。')
+    const similar=[]
+    const hits=new Set(relatedAssets.map(x=>typeof x==='string'?x:x?.id))
+    if(create&&global.dedup.enabled){
+      for(const r of catalog.search({q:after.name,allowedLibraries:ids,discoveryOnly:!user,limit:5}).items)hits.add(r.meta.id)
+      if(hits.size>relatedAssets.length)warnings.push('可能存在同名资产，请先核对。')
+    }
+    for(const hit of hits){
+      const r=catalog.get(hit)
+      check(r&&ids.includes(r.meta.library),'相似资产不可用或无权访问')
+      const match=dedup?.items.find(x=>x.meta.id===hit)
+      check(!match||match.version===r.version,'相似记录已变更，请重新查重')
+      similar.push({id:hit,name:r.meta.name,library:r.meta.library,version:r.version,canUpdate:create&&!attachment&&after.storage.mode==='managed'&&!after.entry&&(user||authorize(r.meta.library,'search').permissions.plan)})
+    }
     const nonce=randomUUID()
-    const view={token:nonce,op:input.op,before:row?.meta??null,after,rel,warnings,expiresAt:new Date(Date.now()+600000).toISOString(),sourceFile:attachment?.source,sourceDigest:attachment?.digest}
-    pending.set(view.token,{view,revision,attachment,version:row?.version})
-    if(user)return view
+    const view={token:nonce,op:input.op,before:row?.meta??null,after,rel,warnings,expiresAt:new Date(Date.now()+600000).toISOString(),
+      ...(attachment?{sourceFile:attachment.source,sourceDigest:attachment.digest}:{}),...normalized,classificationReason,relatedAssets:similar,...(alternativeLibrary?{alternativeLibrary}:{})}
+    const proposal={view,revision,attachment,version:row?.version,patch,withTags,agent:!user,retained}
+    pending.set(view.token,proposal)
+    if(dedup)searches.delete(input.dedupToken)
+    if(user)return ownerView(proposal,state)
     return {...view,before:null,after:{id,name:after.name,library:after.library,lifecycle:after.lifecycle}}
   }
   function dispatch(action,input={},actor='agent'){
     const args=structuredClone(input)
-    const task=queue.then(()=>run(action,args,actor)).then(v=>structuredClone(v))
+    const task=queue.then(()=>serializeRoot(root,()=>run(action,args,actor))).then(v=>structuredClone(v))
     queue=task.catch(()=>{});return task
   }
-  dispatch.close=()=>queue.then(()=>{catalog?.close();catalog=undefined;indexedRevision=undefined;pending.clear();receipts.clear()})
+  dispatch.close=()=>queue.then(()=>{catalog?.close();catalog=undefined;indexedRevision=undefined;pending.clear();receipts.clear();searches.clear()})
   return dispatch
 }

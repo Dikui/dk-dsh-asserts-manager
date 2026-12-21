@@ -405,7 +405,7 @@ test('ux copy: blocked experience promotion and default ideas hint exist in both
   assert.ok(helpers.MESSAGES.zh['create.field.tagsPlaceholder'])
   assert.equal(helpers.MESSAGES.zh['field.tagsPlaceholder'], undefined)
   assert.match(helpers.MESSAGES.zh['setup.agentNote'], /agentLibraries/)
-  assert.match(helpers.MESSAGES.zh['setup.agentNote'], /\[\]/)
+  assert.match(helpers.MESSAGES.zh['setup.agentNote'], /六个内置库默认可提案/)
   for (const key of ['setup.desc', 'setup.rootPlaceholder', 'setup.rootHint', 'setup.submit', 'setup.retry', 'setup.waiting']) {
     assert.ok(helpers.MESSAGES.zh[key], key)
   }
@@ -550,7 +550,7 @@ test('setup: collect root, submit host action, show reload notice, then retry in
     await settle(rt)
     assert.match(textOf(rt.node), /连接你的资产根目录/)
     assert.match(textOf(rt.node), /agentLibraries/)
-    assert.match(textOf(rt.node), /默认值为 \[\]/)
+    assert.match(textOf(rt.node), /六个内置库默认可提案/)
     assert.equal(mock.calls[0].body.action, 'catalog')
 
     const input = findAll(rt.node, (n) => n.kind === 'host' && n.type === 'input' && n.props.id === 'la-setup-root')[0]
@@ -643,6 +643,54 @@ test('proposal dialog: confirming has no autofocus and a failed commit scrolls t
     assert.equal(bodyAfter.scrollTop, 0, 'modal top error scrolled into view')
     rt.dispose()
   } finally { mock.restore() }
+})
+
+test('proposal edits preview on the bridge and submit all decisions in one confirmation', async t => {
+  const p={token:'draft',op:'create',after:{name:'笔记',library:'tools',tags:['新词']},rel:'tools/draft',
+    alternativeLibrary:'market',classificationReason:'用途未明',expiresAt:new Date(Date.now()+600000).toISOString(),
+    candidateTags:[{name:'新词',reason:'可复用',similarExistingTags:['知识管理']}],relatedAssets:[{id:'old',library:'ideas',name:'笔记原文',canUpdate:true}]}
+  const {mock,rt}=await bootReady(({action,input})=>{
+    if(action==='catalog')return {ok:true,result:readyCatalog({pending:[p],tagNames:['知识管理']})}
+    if(action==='search')return {ok:true,result:{items:[],total:0}}
+    if(action==='preview')return {ok:true,result:{...p,rel:input.review.updateId?'ideas/old':'market/draft'}}
+    if(action==='commit')return {ok:true,result:{id:'old',indexed:true}}
+    throw Error(action)
+  },makeHost())
+  t.after(()=>{rt.dispose();mock.restore()})
+  const click=async label=>{const b=findButton(rt.node,label);assert.ok(b,label);assert.ok(!b.props.disabled);b.props.onClick();await settle(rt)}
+  findHost(rt.node,n=>n.props.id==='la-tab-proposals').props.onClick();rt.flush()
+  findHost(rt.node,n=>n.props.className?.includes('la-proposal-card')).props.onClick();rt.flush()
+  assert.match(textOf(rt.node),/用途未明/);assert.match(textOf(rt.node),/近似标签/)
+  await click('切换至备选库');assert.match(textOf(rt.node),/market\/draft/)
+  await click('设为已有标签别名');assert.equal(findButton(rt.node,'确认提交').props.disabled,true)
+  findHost(rt.node,n=>n.type==='select').props.onChange({target:{value:'知识管理'}});await settle(rt)
+  await click('改为更新原资产');assert.match(textOf(rt.node),/ideas\/old/)
+  assert.equal(mock.calls.filter(c=>c.body.action==='commit').length,0)
+  await click('确认提交')
+  assert.deepEqual(mock.calls.filter(c=>c.body.action==='commit').map(c=>c.body.input),[{token:'draft',review:{updateId:'old',decisions:[{name:'新词',action:'alias_of',target:'知识管理'}]}}])
+})
+
+test('vocabulary management searches aliases and previews deletion with reference protection', async t=>{
+  const tags=[{name:'AI',aliases:['人工智能'],library:'ideas',count:1,distribution:{ideas:1}},{name:'未使用',aliases:[],library:'ideas',count:0,distribution:{}}]
+  const {mock,rt}=await bootReady(({action})=>({ok:true,result:action==='catalog'?readyCatalog():action==='tags'?{tags,total:2,tagVersion:'v1'}:{items:[],total:0}}),makeHost())
+  t.after(()=>{rt.dispose();mock.restore()})
+  findHost(rt.node,n=>n.props.id==='la-tab-tags').props.onClick();await settle(rt)
+  findHost(rt.node,n=>n.type==='input'&&n.props.type==='search').props.onChange({target:{value:'人工'}});rt.flush()
+  assert.match(textOf(rt.node),/人工智能/);assert.doesNotMatch(textOf(rt.node),/未使用/)
+  findButton(rt.node,'删除影响预览').props.onClick();rt.flush()
+  assert.match(textOf(rt.node),/仍有引用/);assert.equal(findButton(rt.node,'永久删除').props.disabled,true)
+  assert.equal(mock.calls.some(c=>c.body.action==='manageTags'),false)
+})
+
+test('rules panel: host limits are saved separately and do not submit rule changes',async t=>{
+  const {mock,rt}=await bootReady(({action})=>({ok:true,result:action==='catalog'?readyCatalog({hostLevels:{ideas:'none',experience:'read'}}):{items:[],total:0}}),makeHost())
+  t.after(()=>{rt.dispose();mock.restore()})
+  findHost(rt.node,n=>n.props.id==='la-tab-rules').props.onClick();rt.flush()
+  findButton(rt.node,'主机授权 · 3').props.onClick();rt.flush()
+  const select=findHost(rt.node,n=>n.type==='select');assert.equal(select.props.value,'read');assert.equal(select.children.length,5)
+  select.props.onChange({target:{value:'discover'}});rt.flush();findButton(rt.node,'更新主机授权').props.onClick();await settle(rt)
+  assert.deepEqual(mock.calls.filter(c=>['authorize','configure'].includes(c.body.action)).map(c=>c.body.input),[{id:'experience',level:'discover',previous:'read',configVersion:1}])
+  assert.match(textOf(rt.node),/主机授权已保存/)
 })
 
 test('detail: an experience draft without evidence hides promote and explains how to archive it', async () => {

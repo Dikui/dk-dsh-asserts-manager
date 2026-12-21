@@ -4,9 +4,10 @@ import {chmod, lstat, mkdir, readdir, realpath, rename, unlink} from 'node:fs/pr
 import path from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
 import {load} from './store.js'
+import {key} from './tags.js'
 
 const DB_FILE = 'catalog.sqlite'
-const SCHEMA_VERSION = 2
+const SCHEMA_VERSION = 3
 const MAX_DEPTH = 32
 const SIDE_CARS = ['-journal', '-wal', '-shm']
 
@@ -138,11 +139,11 @@ async function writeIndex(root, rows, issues) {
           scalar(meta.summary),
           scalar(meta.notes),
           buildSearchText(meta, category),
-          buildSearchText({name:meta.name,summary:meta.summary,status:meta.status,tags:meta.tags}, category),
+          buildSearchText({name:meta.name,summary:meta.summary,status:meta.status}, category),
           health,
         )
         for (const tag of tagsOf(meta)) {
-          const folded = tag.trim().toLowerCase()
+          const folded = key(tag)
           if (folded) insertTag.run(rel, folded)
         }
       }
@@ -527,21 +528,38 @@ export class Catalog {
     addExact('lifecycle', lifecycle, 'lifecycle')
     addExact('category', category, 'category')
 
+    const tagMatch = words => {
+      params.push(...words)
+      return `EXISTS (SELECT 1 FROM tags t WHERE t.rel = a.rel AND t.tag IN (${words.map(()=>'?').join(',')}))`
+    }
+    const matchText = token => {
+      params.push(`%${escapeLike(token)}%`)
+      const text = input.discoveryOnly ? "a.discovery_text LIKE ? ESCAPE '\\'" : "a.search_text LIKE ? ESCAPE '\\'"
+      const words = input.expand?.(token,true)
+      return words?.length ? `(${text} OR ${tagMatch(words)})` : text
+    }
+    let order='a.rel ASC', orderParams=[]
+    if (input.groups) {
+      // Rank concept matches ahead of records that merely share a common tag.
+      const start=params.length
+      const concepts=input.groups.map(g=>'('+g.toLowerCase().trim().split(/\s+/).map(matchText).join(' AND ')+')').join(' OR ')
+      orderParams=params.slice(start)
+      order=`CASE WHEN (${concepts}) THEN 0 ELSE 1 END, a.rel ASC`
+      const words=[...new Set(input.anyTags.flatMap(t=>input.expand(t)))]
+      where.push(`(${concepts} OR ${tagMatch(words)})`)
+    }
     if (q !== undefined) {
       if (typeof q !== 'string') throw new TypeError('q 必须是字符串')
       const tokens = q.trim().toLowerCase().split(/\s+/).filter(Boolean)
       for (const token of tokens) {
-        where.push(input.discoveryOnly ? "a.discovery_text LIKE ? ESCAPE '\\'" : "a.search_text LIKE ? ESCAPE '\\'")
-        params.push(`%${escapeLike(token)}%`)
+        where.push(matchText(token))
       }
     }
     if (tags !== undefined && tags !== null) {
       const list = Array.isArray(tags) ? tags : [tags]
       if (!list.every(tag => typeof tag === 'string')) throw new TypeError('tags 必须是字符串数组')
       for (const raw of list) {
-        const tag = raw.trim().toLowerCase()
-        where.push('EXISTS (SELECT 1 FROM tags t WHERE t.rel = a.rel AND t.tag = ?)')
-        params.push(tag)
+        where.push(tagMatch(input.expand?input.expand(raw):[key(raw)]))
       }
     }
     if (limit === undefined || limit === null) limit = -1
@@ -575,7 +593,7 @@ export class Catalog {
       let rows
       try {
         rows = db.prepare(`SELECT a.meta AS meta, a.rel AS rel, a.version AS version, a.health AS health
-          FROM assets a ${condition} ORDER BY a.rel ASC LIMIT ? OFFSET ?`).all(...params, limit, offset)
+          FROM assets a ${condition} ORDER BY ${order} LIMIT ? OFFSET ?`).all(...params,...orderParams, limit, offset)
       } catch (err) {
         if (err && (err.code === 'CACHE_ERROR' || err.code === 'UNSAFE_CACHE')) throw err
         throw fail('索引缓存损坏，请重建', 'CACHE_ERROR')

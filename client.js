@@ -27,6 +27,7 @@
       'tab.assets': '资产',
       'tab.proposals': '提案',
       'tab.rules': '规则与权限',
+      'tab.tags':'标签管理','v.search':'搜索标准名或别名','v.create':'新建标签','v.rename':'重命名','v.merge':'合并到','v.aliases':'维护别名','v.visibility':'可见范围','v.cleanup':'清理无引用标签','v.delete':'删除影响预览','v.name':'标准名称','v.owner':'所属库','v.private':'仅所属库私有','v.shared':'共享','v.count':'引用 {n} 条','v.apply':'确认变更','v.saved':'词表已更新','v.empty':'没有匹配的标签','v.block':'仍有引用，请先合并或移除引用。','v.warn':'保存会使待确认提案失效。删除后不会自动补回。','v.mergeHint':'旧名称将保留为别名，检索和统计合并；任一标签为私有时，结果为私有。','v.aliasHint':'用逗号分隔别名。','v.cleanHint':'以下 {n} 个无引用标签将被删除（含预置标签）',
       'tab.health': '索引健康',
       'stat.libraries': '个资产库',
       'stat.pending': '条待确认提案',
@@ -44,7 +45,16 @@
       'setup.step2': '点击「初始化并连接」，让 DSH 保存本地资产中心的目录配置；插件会随即重载。',
       'setup.step3': '重载完成后，点击「重试连接」进入资产中心。',
       'setup.note': '你现有的文件不会被移动或修改。所有写入只发生在该专用目录内。',
-      'setup.agentNote': 'Agent 可访问的资产库由 Host 配置项 agentLibraries 决定，默认值为 []（暂不向 Agent 开放）。需要在 Host 配置中加入库 ID 后才会生效。',
+      'setup.agentNote': '六个内置库默认可提案，含检索和读取正文。请在「规则与权限」管理主机授权 agentLibraries。写入始终需要你确认。',
+      'access.levels': '不可见|可发现|可检索与查重|可阅读正文|可提案',
+      'access.host': '主机授权上限（本机 agentLibraries）', 'access.save': '更新主机授权',
+      'access.rule': '规则上限 · 高档包含低档', 'access.safe': '只读安全策略：必须由你确认，Agent 不可直接提交。',
+      'access.tree': '跨库判定顺序与易混边界 · 命中即停', 'access.compare': '对比新版推荐说明', 'access.adopt': '采用推荐说明',
+      'access.vocab': '标准词表可见范围', 'access.shared': '共享名称与别名，隔离统计', 'access.strict': '按授权库严格隔离',
+      'access.candidates': '允许 Agent 提议新标签', 'access.dedup': '提案前强制跨库查重',
+      'review.switch': '切换至备选库', 'review.update': '改为更新原资产', 'review.reset': '恢复原提案', 'review.near': '近似标签',
+      'review.create': '同意新建', 'review.alias_of': '设为已有标签别名', 'review.remove': '移除', 'review.target': '选择标准标签',
+      'review.reason': '分类理由', 'review.similar': '相似资产', 'review.candidates': '候选标签 · 与资产一起确认',
       'setup.rootLabel': '资产根目录（绝对路径）',
       'setup.rootPlaceholder': '/Users/you/Documents/LocalAssets',
       'setup.rootHint': '必须是本机真实存在、且当前用户可读写的绝对目录。空目录会被初始化为新的资产根；已有资产根会直接接入。',
@@ -291,7 +301,9 @@
       'create.planError': '生成提案失败：{message}',
       'rules.title': '规则与权限',
       'rules.desc': '规则决定 Agent 能发现、读取和提议哪些资产，以及哪些字段为必填项。Agent 只能遵守规则，不能修改它们。',
-      'rules.effectiveNote': '实际生效规则：必填项取全局与库规则的并集，权限取全局与库权限的交集。',
+      'rules.effectiveNote': '必填项取全局与库规则的并集。Agent 权限取全局、库规则和主机授权三者中的最低档。',
+      'access.changed':'主机授权已保存。请核对重载后的生效档位。', 'access.open':'主机授权',
+      'v.destroy':'永久删除 {n} 个标签','v.deleted':'已删除 {n} 个标签','access.limits':'推荐 3～5 个，不凑数。单次最多新增 2 个，可见标准标签不足 30 个时放宽至 4 个。',
       'rules.globalName': '全局默认',
       'rules.addLibrary': '新增资产库',
       'rules.edit': '编辑规则',
@@ -314,7 +326,7 @@
       'rules.instructionsEmpty': '尚未填写使用说明',
       'rules.required': '必填字段',
       'rules.requiredHint': '资产转为正式启用前必须填写这些字段。',
-      'rules.permissions': '组件权限',
+      'rules.permissions': 'Agent 权限',
       'rules.permissionsHint': '实际权限同时受全局规则限制。',
       'rules.perm.search': '检索',
       'rules.perm.search.desc': '允许发现并搜索该库的资产描述',
@@ -375,6 +387,7 @@
       'tab.assets': 'Assets',
       'tab.proposals': 'Proposals',
       'tab.rules': 'Rules & access',
+      'tab.tags':'Tags','v.search':'Search names or aliases','v.create':'New tag','v.rename':'Rename','v.merge':'Merge into','v.aliases':'Edit aliases','v.visibility':'Visibility','v.cleanup':'Clean up unused tags','v.delete':'Preview deletion','v.name':'Canonical name','v.owner':'Owning library','v.private':'Private to owner library','v.shared':'Shared','v.count':'{n} references','v.apply':'Confirm changes','v.saved':'Vocabulary updated','v.empty':'No matching tags','v.block':'Merge or remove references before deleting.','v.warn':'Changes invalidate pending proposals. Deleted presets will not return.','v.mergeHint':'Old names become aliases, searches and statistics are combined. Private status is preserved.','v.aliasHint':'Separate aliases with commas.','v.cleanHint':'These {n} unused tags will be deleted, including presets',
       'tab.health': 'Index health',
       'stat.libraries': 'libraries',
       'stat.pending': 'proposals to confirm',
@@ -392,7 +405,16 @@
       'setup.step2': 'Choose Initialize and connect so DSH saves the directory for Local Assets. The plugin reloads right after that.',
       'setup.step3': 'Once it has reloaded, choose Retry connection to enter Local Assets.',
       'setup.note': 'Your existing files are never moved or changed. All writes stay inside that dedicated directory.',
-      'setup.agentNote': 'The libraries an agent may discover are set by the host option agentLibraries, which defaults to [] (no agent access yet). Add library IDs in the host configuration to enable it.',
+      'setup.agentNote': 'Agents can propose, search and read content in all six built-in libraries by default. Manage agentLibraries in Rules & access. Writes always require your confirmation.',
+      'access.levels': 'Hidden|Discover|Search and deduplicate|Read content|Propose',
+      'access.host': 'Host limit (local agentLibraries)', 'access.save': 'Update host access',
+      'access.rule': 'Rule limit · includes lower levels', 'access.safe': 'Read-only policy: you must confirm. Agents cannot commit directly.',
+      'access.tree': 'Classification order and boundaries · first match wins', 'access.compare': 'Compare recommended wording', 'access.adopt': 'Use recommendation',
+      'access.vocab': 'Vocabulary visibility', 'access.shared': 'Share names and aliases, isolate statistics', 'access.strict': 'Isolate by authorized library',
+      'access.candidates': 'Allow suggested tags', 'access.dedup': 'Require cross-library duplicate checks',
+      'review.switch': 'Switch to alternative', 'review.update': 'Update original instead', 'review.reset': 'Reset proposal', 'review.near': 'Similar tags',
+      'review.create': 'Create tag', 'review.alias_of': 'Alias of existing tag', 'review.remove': 'Remove', 'review.target': 'Select canonical tag',
+      'review.reason': 'Classification', 'review.similar': 'Similar assets', 'review.candidates': 'Suggested tags · confirm with asset',
       'setup.rootLabel': 'Asset root directory (absolute path)',
       'setup.rootPlaceholder': '/Users/you/Documents/LocalAssets',
       'setup.rootHint': 'Must be a real absolute directory on this computer that you can read and write. An empty folder is initialized as a new asset root; an existing root is connected as is.',
@@ -639,7 +661,9 @@
       'create.planError': 'Could not prepare proposal: {message}',
       'rules.title': 'Rules & access',
       'rules.desc': 'Rules decide which assets agents can find, read and propose changes to, and which fields are required. Agents obey rules but can never change them.',
-      'rules.effectiveNote': 'Effective rules: required fields are the union of global and library rules; permissions are their intersection.',
+      'rules.effectiveNote': 'Required fields combine global and library rules. Access uses the lowest of the global, library and host levels.',
+      'access.changed':'Host access saved. Check the effective level after reload.', 'access.open':'Host access',
+      'v.destroy':'Permanently delete {n} tags','v.deleted':'Deleted {n} tags','access.limits':'Aim for 3–5 relevant tags. Add at most 2 new tags, or 4 when fewer than 30 are visible.',
       'rules.globalName': 'Global defaults',
       'rules.addLibrary': 'Add library',
       'rules.edit': 'Edit rule',
@@ -1125,6 +1149,9 @@
     function libLabel(lib) {
       if (lib && lib.id === 'insights' && lib.name && lib.name !== '认知库') return lib.name
       return lib && BUILTIN_LIBRARIES.indexOf(lib.id) >= 0 ? t('lib.' + lib.id) : (lib && lib.name) || '—'
+    }
+    function libraryName(catalog,id){
+      return libLabel(catalogLibraries(catalog).find(function(l){return l.id===id})||{id:id,name:id})
     }
     function fieldLabel(key) { return FIELD_KEYS.indexOf(key) >= 0 ? t('field.' + key) : key }
 
@@ -1677,14 +1704,14 @@
           })))
     }
 
-    function PermPills(props) {
-      var perms = props.permissions || {}
-      return h('div', { className: 'la-perm-pills' }, PERMISSION_KEYS.map(function (k) {
-        var on = !!perms[k]
-        var stateText = on ? t('rules.effectiveOn') : t('rules.effectiveOff')
-        return h('span', { key: k, className: 'la-perm-pill ' + (on ? 'la-perm-on' : 'la-perm-off'), title: t('rules.perm.' + k + '.desc'), 'aria-label': t('rules.perm.' + k) + ': ' + stateText },
-          h(Icon, { name: on ? 'check' : 'close', size: 13 }), h('span', null, t('rules.perm.' + k)))
-      }))
+    var levels = ['none','discover','search','read','propose']
+    function levelText(level) {
+      var n = Math.max(0, levels.indexOf(level))
+      return n + ' · ' + t('access.levels').split('|')[n] + ' (' + levels[n] + ')'
+    }
+    function levelSelect(label, value, change) {
+      return h('label', {className:'la-form-help'}, label,
+        h('select', {className:'la-select', value:value, onChange:function(e){change(e.target.value)}}, levels.map(function(k){return h('option',{key:k,value:k},levelText(k))})))
     }
 
     function RequiredList(props) {
@@ -1702,6 +1729,7 @@
           h('p', { className: 'la-section-desc' }, t('rules.desc')),
           h(Button, { icon: 'plus', variant: 'secondary', onClick: props.onAdd }, t('rules.addLibrary'))),
         h('div', { className: 'la-rules-notes' },
+          h('p',null,h(Icon,{name:'shield'}),t('access.safe')),
           h('p', null, h(Icon, { name: 'info', size: 15 }), h('span', null, t('rules.effectiveNote'))),
           h('p', null, h(Icon, { name: 'alertTriangle', size: 15 }), h('span', null, t('rules.invalidatedNote')))),
         h('div', { className: 'la-rule-card la-rule-global' },
@@ -1713,15 +1741,19 @@
                 h('p', { className: 'la-rule-sub' }, t('rules.globalDesc')))),
             h(Button, { size: 'sm', icon: 'edit', onClick: function () { props.onEdit(null) } }, t('rules.edit'))),
           h('div', { className: 'la-rule-body' },
+            global.decisionTree ? h('details',null,h('summary',null,t('access.tree')),
+              h('ol',null,global.decisionTree.map(function(step){return h('li',{key:step.layer},step.layer,' · ',Object.entries(step).slice(1).map(function(pair){return pair.join('：')}).join('；'))})),
+              global.boundaries.map(function(pair){return h('p',{key:pair.join()},pair[0],' / ',pair[1],' · ',pair[2])})) : null,
+            global.tagPolicy ? h('p',{className:'la-rule-instructions'},t(global.tagPolicy.visibility==='strict_per_library'?'access.strict':'access.shared'),' · ',global.tagPolicy.naming,' ',t('access.limits')) : null,
             h('div', { className: 'la-rule-row' }, h('span', { className: 'la-rule-label' }, t('rules.instructions')), h('p', { className: 'la-rule-instructions' + (global.instructions ? '' : ' la-muted') }, global.instructions || t('rules.instructionsEmpty'))),
             h('div', { className: 'la-rule-row la-rule-row-split' },
               h('div', null, h('span', { className: 'la-rule-label' }, t('rules.required')), h('div', { className: 'la-rule-value' }, h(RequiredList, { required: normalizeRequired(global.required) }))),
-              h('div', null, h('span', { className: 'la-rule-label' }, t('rules.permissions')), h('div', { className: 'la-rule-value' }, h(PermPills, { permissions: normalizePermissions(global.permissions) })))))),
+              h('div', null, h('span', { className: 'la-rule-label' }, t('rules.permissions')), h('div', { className: 'la-rule-value' }, levelText(global.level)))))),
         h('div', { className: 'la-rule-grid' }, libs.map(function (lib) {
           var tone = LIBRARY_TONES[lib.id] || 'neutral'
           var builtin = BUILTIN_LIBRARIES.indexOf(lib.id) >= 0
           var req = effectiveRequired(lib, global)
-          var perms = effectivePermissions(lib, global)
+          var effective = levels[Math.min.apply(null,[global.level,lib.level,(catalog.hostLevels || {})[lib.id]].map(function(k){return levels.indexOf(k)}))]
           return h('article', { className: 'la-rule-card', key: lib.id },
             h('div', { className: 'la-rule-head' },
               h('div', { className: 'la-rule-title-wrap' },
@@ -1732,11 +1764,71 @@
               h(Button, { size: 'sm', icon: 'edit', onClick: function () { props.onEdit(lib) } }, t('rules.edit'))),
             h('div', { className: 'la-rule-body' },
               h('p', { className: 'la-rule-instructions' + (lib.instructions ? '' : ' la-muted') }, lib.instructions || t('rules.instructionsEmpty')),
+              lib.dimensions ? h('p',{className:'la-form-help'},joinList(lib.dimensions)) : null,
+              h(Button,{size:'sm',onClick:function(){props.onGrant(lib)}},t('access.open')+' · '+levelText((catalog.hostLevels||{})[lib.id])),
               h('div', { className: 'la-rule-row la-rule-row-split' },
                 h('div', null, h('span', { className: 'la-rule-label' }, t('rules.effective'), ' · ', t('rules.required')), h('div', { className: 'la-rule-value' }, h(RequiredList, { required: req }))),
-                h('div', null, h('span', { className: 'la-rule-label' }, t('rules.effective'), ' · ', t('rules.permissions')), h('div', { className: 'la-rule-value' }, h(PermPills, { permissions: perms }))))))
+                h('div', null, h('span', { className: 'la-rule-label' }, t('rules.effective'), ' · ', t('rules.permissions')), h('div', { className: 'la-rule-value' }, levelText(effective))))))
         }))
       )
+    }
+
+    function VocabularyTab(props) {
+      var [data,setData]=useState(null)
+      var [q,setQ]=useState('')
+      var [form,setForm]=useState(null)
+      var [busy,setBusy]=useState(false)
+      var [error,setError]=useState(null)
+      var libs=catalogLibraries(props.catalog)
+      useEffect(function(){
+        var active=true
+        dispatch('tags',{includeStats:true}).then(function(r){if(active)setData(r)},function(e){if(active)setError(formatError(e))})
+        return function(){active=false}
+      },[props.refreshKey])
+      function open(op,item){
+        setError(null)
+        setForm({op:op,name:item?item.name:'',library:item?item.library:libs[0].id,private:item?item.private:false,
+          aliases:item?item.aliases.join(', '):'',target:'',tagVersion:data.tagVersion})
+      }
+      function change(k,v){setForm(Object.assign({},form,{[k]:v}))}
+      async function submit(){
+        setBusy(true);setError(null)
+        try {
+          await dispatch('manageTags',Object.assign({},form,{aliases:form.aliases.split(/[,，]/).map(trimStr).filter(Boolean)}))
+          setForm(null);props.onToast('success',destroy?t('v.deleted',{n:destroy}):t('v.saved'));await props.onRefresh()
+        } catch(e){setError(formatError(e))}finally{setBusy(false)}
+      }
+      function impact(item){return h('p',{className:'la-form-help'},t('v.count',{n:item.count}),' · ',libraryName(props.catalog,item.library),' · ',t(item.private?'v.private':'v.shared'),
+        Object.entries(item.distribution).map(function(pair){return ' / '+libraryName(props.catalog,pair[0])+' × '+pair[1]}))}
+      if(!data)return error?h(Notice,{tone:'error'},error):h(Spinner)
+      var word=q.normalize('NFKC').replace(/\s+/g,'').toLowerCase()
+      var list=data.tags.filter(function(item){return [item.name].concat(item.aliases).some(function(n){return n.toLowerCase().includes(word)})})
+      var unused=data.tags.filter(function(item){return !item.count})
+      var op=form&&form.op
+      var destroy=op==='cleanup'?unused.length:op==='delete'?1:0
+      var current=form&&data.tags.find(function(item){return item.name===form.name})
+      var blocked=op==='delete'&&current&&current.count>0
+      var inputKey=op==='rename'?'target':op==='aliases'?'aliases':'name'
+      return h('section',{className:'la-tab-panel',role:'tabpanel',id:'la-panel-tags','aria-labelledby':'la-tab-tags'},
+        h('div',{className:'la-review-row'},h('input',{className:'la-input la-v-search',type:'search','aria-label':t('v.search'),placeholder:t('v.search'),value:q,onChange:function(e){setQ(e.target.value)}}),
+          h(Badge,null,list.length+' / '+data.total),h(Button,{icon:'plus',onClick:function(){open('create')}},t('v.create')),
+          h(Button,{disabled:!unused.length,onClick:function(){open('cleanup')}},t('v.cleanup')+' · '+unused.length)),
+        !form&&error?h(Notice,{tone:'error'},error):null,
+        list.length?h('div',{className:'la-rule-grid'},list.map(function(item){return h('article',{className:'la-rule-card',key:item.name},
+          h('strong',null,item.name),impact(item),item.aliases.length?h('p',{className:'la-rule-instructions'},joinList(item.aliases)):null,
+          h('div',{className:'la-review-row'},['rename','merge','aliases','visibility','delete'].map(function(k){return h(Button,{key:k,size:'sm',variant:k==='delete'?'ghost-danger':'secondary',onClick:function(){open(k,item)}},t('v.'+k))}))) })):h('p',null,t('v.empty')),
+        form?h(Modal,{title:t('v.'+op),subtitle:op==='create'?'':form.name,busy:busy,onClose:busy?undefined:function(){setForm(null);setError(null)},alert:error,
+          footer:h(Button,{variant:destroy?'ghost-danger':'primary',busy:busy,disabled:blocked||form.tagVersion!==data.tagVersion||op==='merge'&&!form.target||op==='create'&&!form.name.trim()||op==='rename'&&!form.target.trim(),onClick:submit},destroy?t('v.destroy',{n:destroy}):t('v.apply'))},
+          h('div',{className:'la-form-grid'},error?h(Notice,{tone:'error'},error):null,
+            current&&op!=='create'?impact(current):null,
+            op==='cleanup'?h('p',{className:'la-rule-instructions'},t('v.cleanHint',{n:unused.length}),'：',joinList(unused.map(function(x){return x.name}))):null,
+            blocked?h(Notice,{tone:'warn'},t('v.block')):null,
+            ['create','rename','aliases'].includes(op)?h('label',null,t(op==='aliases'?'v.aliasHint':'v.name'),h('input',{className:'la-input',value:form[inputKey],onChange:function(e){change(inputKey,e.target.value)}})):null,
+            op==='merge'?h('label',null,t('v.merge'),h('select',{className:'la-select',value:form.target,onChange:function(e){change('target',e.target.value)}},h('option',{value:''},t('review.target')),data.tags.filter(function(x){return x!==current}).map(function(x){return h('option',{key:x.name,value:x.name},x.name)}))):null,
+            op==='merge'||op==='rename'?h('p',{className:'la-form-help'},t('v.mergeHint')):null,
+            op==='create'||op==='visibility'?h('label',null,t('v.owner'),h('select',{className:'la-select',value:form.library,onChange:function(e){change('library',e.target.value)}},libs.map(function(l){return h('option',{key:l.id,value:l.id},libLabel(l))}))):null,
+            op==='visibility'?h(Switch,{id:'la-private',label:t('v.private'),checked:form.private,onChange:function(v){change('private',v)}}):null,
+            h(Notice,{tone:'warn'},t('v.warn')))):null)
     }
 
     function HealthTab(props) {
@@ -1786,7 +1878,10 @@
           h('p', { className: 'la-inline-hint' }, h(Icon, { name: 'info', size: 14 }), t('health.rebuildNote'))) : null)
     }
     function ProposalDialog(props) {
-      var p = props.proposal
+      var original = props.proposal
+      var [p,setPreview] = useState(original)
+      var [review,setReview] = useState({})
+      var [pick,setPick] = useState(null)
       var [busy, setBusy] = useState(null)
       var [error, setError] = useState(null)
       var aliveRef = useRef(true)
@@ -1795,11 +1890,25 @@
       var isNew = !p.before
       var expired = isProposalExpired(p)
       var opName = t('op.' + p.op)
+      async function preview(next) {
+        if(busy||expired)return
+        setBusy('preview');setError(null)
+        try {
+          var {token}=original
+          var value=await dispatch('preview',{token,review:next})
+          if(aliveRef.current){setReview(next);setPreview(value);setPick(null)}
+        } catch(err){if(aliveRef.current)setError(formatError(err))}
+        finally{if(aliveRef.current)setBusy(null)}
+      }
+      function decide(name,action,target){
+        var decisions=(review.decisions||[]).filter(function(d){return d.name!==name})
+        preview(Object.assign({},review,{decisions:decisions.concat([{name:name,action:action,target:target}])}))
+      }
       async function commit() {
         if (busy || expired) return
         setBusy('commit'); setError(null)
         try {
-          var res = await dispatch('commit', { token: p.token })
+          var res = await dispatch('commit', Object.keys(review).length ? {token:p.token,review:review} : {token:p.token})
           if (!aliveRef.current) return
           setBusy(null)
           props.onCommitted(res, p)
@@ -1849,13 +1958,30 @@
         h(Button, { variant: 'ghost', disabled: !!busy, onClick: props.onClose }, t('proposal.later')),
         h('span', { className: 'la-flex-spacer' }),
         h(Button, { variant: 'ghost-danger', icon: 'close', busy: busy === 'reject', disabled: !!busy, onClick: reject }, busy === 'reject' ? t('proposal.rejectWorking') : t('proposal.reject')),
-        h(Button, { variant: 'primary', icon: 'check', busy: busy === 'commit', disabled: !!busy || expired, onClick: commit }, busy === 'commit' ? t('proposal.confirmWorking') : t('proposal.confirm')))
+        h(Button, { variant: 'primary', icon: 'check', busy: busy === 'commit', disabled: !!busy || expired || !!pick, onClick: commit }, busy === 'commit' ? t('proposal.confirmWorking') : t('proposal.confirm')))
 
       return h(Modal, { title: t('proposal.dialogTitle'), subtitle: t('proposal.summary'), size: 'lg', onClose: props.onClose, busy: !!busy, footer: footer, closeLabel: t('proposal.dismiss'), alert: error || null },
         h('div', { className: 'la-proposal-dialog' },
           error ? h(Notice, { tone: 'error' }, t('proposal.error', { message: error })) : null,
           expired ? h(Notice, { tone: 'warn' }, t('proposal.expiredHint')) : null,
           h('div', { className: 'la-info-grid' }, infoItems),
+          p.classificationReason ? h('p',null,t('review.reason'),' · ',p.classificationReason) : null,
+          original.alternativeLibrary && !review.targetLibrary && !review.updateId ? h(Button,{disabled:!!busy,onClick:function(){preview(Object.assign({},review,{targetLibrary:original.alternativeLibrary}))}},t('review.switch')+' · '+libraryName(props.catalog,original.alternativeLibrary)) : null,
+          (original.relatedAssets||[]).map(function(a){return h('div',{key:a.id,className:'la-review-row'},h('span',null,t('review.similar'),' · ',libraryName(props.catalog,a.library),' / ',a.name),
+            a.canUpdate&&!review.updateId?h(Button,{size:'sm',disabled:!!busy,onClick:function(){preview({updateId:a.id,decisions:review.decisions})}},t('review.update')):null)}),
+          (original.normalizedFrom||[]).length?h('p',{className:'la-form-help'},original.normalizedFrom.map(function(n){return n.from+' → '+n.to}).join(' · ')):null,
+          (original.candidateTags||[]).length?h('section',{className:'la-detail-section'},h('h3',{className:'la-section-title'},t('review.candidates')),
+            original.candidateTags.map(function(c){
+              var d=(review.decisions||[]).find(function(x){return x.name===c.name})||{action:'create'}
+              return h('div',{className:'la-rule-card',key:c.name},h('strong',null,c.name),' · ',c.reason,
+                c.similarExistingTags.length?h('p',{className:'la-form-help'},t('review.near'),' · ',joinList(c.similarExistingTags)):null,
+                h('div',{className:'la-review-row'},['create','alias_of','remove'].map(function(k){
+                  var selected=(pick===c.name?'alias_of':d.action)===k
+                  return h(Button,{key:k,size:'sm',disabled:!!busy,'aria-label':c.name+' · '+t('review.'+k),'aria-pressed':selected,variant:selected?'primary':'secondary',onClick:function(){if(k==='alias_of')setPick(c.name);else decide(c.name,k)}},t('review.'+k))})),
+                pick===c.name||d.action==='alias_of'?h('select',{'aria-label':t('review.target')+' '+c.name,className:'la-select',disabled:!!busy,value:pick===c.name?'':d.target,onChange:function(e){if(e.target.value)decide(c.name,'alias_of',e.target.value)}},h('option',{value:''},t('review.target')),(props.catalog.tagNames||[]).map(function(n){return h('option',{key:n,value:n},n)})):null)
+            })):null,
+          Object.keys(review).length||pick?h(Button,{size:'sm',disabled:!!busy,onClick:function(){preview({})}},t('review.reset')):null,
+          busy==='preview'?h(Spinner):null,
           isNew ? h(Notice, { tone: 'info' }, t('proposal.newAsset')) : null,
           h('section', { className: 'la-detail-section' },
             h('h3', { className: 'la-section-title' }, t('proposal.changes')),
@@ -2043,12 +2169,15 @@
       var isNew = props.kind === 'add'
       var isGlobal = props.kind === 'global'
       var base = isGlobal ? (props.catalog.global || {}) : (props.lib || {})
+      var hostLevel=(props.catalog.hostLevels||{})[base.id]||'none'
+      var [host,setHost]=useState(hostLevel)
       var [form, setForm] = useState(function () {
         return {
           id: isNew ? '' : (base.id || ''),
           name: base.name || '',
           instructions: base.instructions || '',
           required: normalizeRequired(base.required),
+          level:base.level||'propose',tagPolicy:base.tagPolicy,dedup:base.dedup,
           permissions: isGlobal ? normalizePermissions(base.permissions) : (isNew ? { search: true, read: true, plan: true } : normalizePermissions(base.permissions))
         }
       })
@@ -2064,9 +2193,15 @@
           return Object.assign({}, prev, { required: normalizeRequired(next) })
         })
       }
-      function togglePerm(key, val) {
-        setForm(function (prev) { var p = normalizePermissions(prev.permissions); p[key] = val; return Object.assign({}, prev, { permissions: p }) })
+      async function changeHost(){
+        setBusy(true);setError(null)
+        try{await dispatch('authorize',{id:base.id,level:host,previous:hostLevel,configVersion:props.catalog.configVersion});props.onSaved('host')}
+        catch(err){setError(formatError(err));setBusy(false)}
       }
+      if(props.kind==='host')return h(Modal,{title:t('access.open'),subtitle:libLabel(base),onClose:busy?undefined:props.onClose,busy:busy,alert:error,
+        footer:h(Button,{variant:'primary',busy:busy,disabled:host===hostLevel,onClick:changeHost},t('access.save'))},
+        error?h(Notice,{tone:'error'},error):null,levelSelect(t('access.host'),host,setHost),
+        h('p',{className:'la-form-help'},t('rules.effectiveNote')),h(Notice,{tone:'warn'},t('rules.invalidatedNote')))
       var formId = 'la-rule-form'
       async function submit() {
         if (busy) return
@@ -2079,6 +2214,9 @@
           if (!trimStr(form.name)) { setError(t('rules.libraryNameRequired')); return }
         }
         var payload = isGlobal ? buildGlobalPayload(form, props.catalog.configVersion) : buildLibraryPayload(Object.assign({}, form, { id: trimStr(form.id) }), props.catalog.configVersion)
+        var rule=payload.global||payload.library
+        rule.level=form.level;delete rule.permissions
+        if(isGlobal){rule.tagPolicy=form.tagPolicy;rule.dedup=form.dedup}
         setBusy(true)
         try {
           await dispatch('configure', payload)
@@ -2100,6 +2238,7 @@
               h('input', { id: 'la-r-name', className: 'la-input', type: 'text', value: form.name, placeholder: t('rules.libraryNamePlaceholder'), onChange: function (e) { set('name', e.target.value) }, autoComplete: 'off', 'data-autofocus': isNew ? undefined : 'true' })))) : null,
         h('div', { className: 'la-form-section' },
           isGlobal ? null : h('h3', { className: 'la-form-title' }, t('rules.instructions')),
+          base.id==='insights'&&props.catalog.recommendedInsights&&form.instructions!==props.catalog.recommendedInsights?h('details',null,h('summary',null,t('access.compare')),h('p',null,props.catalog.recommendedInsights),h(Button,{size:'sm',onClick:function(){set('instructions',props.catalog.recommendedInsights)}},t('access.adopt'))):null,
           h(Field, { id: 'la-r-instructions', label: isGlobal ? t('rules.instructions') : undefined, htmlFor: 'la-r-instructions', hint: t('rules.instructionsHint') },
             h('textarea', { id: 'la-r-instructions', className: 'la-textarea', rows: isGlobal ? 3 : 5, value: form.instructions, placeholder: t('rules.instructionsPlaceholder'), onChange: function (e) { set('instructions', e.target.value) } }))),
         h('div', { className: 'la-form-section' },
@@ -2113,10 +2252,12 @@
           }))),
         h('div', { className: 'la-form-section' },
           h('h3', { className: 'la-form-title' }, t('rules.permissions')),
-          h('p', { className: 'la-form-help' }, isGlobal ? t('rules.permissionsHint') : t('rules.permissionNote')),
-          h('div', { className: 'la-switch-list' }, PERMISSION_KEYS.map(function (k) {
-            return h('div', { key: k, className: 'la-switch-item' }, h(Switch, { id: 'la-r-perm-' + k, label: t('rules.perm.' + k), desc: t('rules.perm.' + k + '.desc'), checked: !!form.permissions[k], onChange: function (v) { togglePerm(k, v) } }))
-          }))),
+          h('p',{className:'la-form-help'},t('access.safe')),
+          levelSelect(t('access.rule'),form.level,function(k){set('level',k)}),
+          isGlobal&&form.tagPolicy?h('div',{className:'la-form-section'},
+            h('label',null,t('access.vocab'),h('select',{className:'la-select',value:form.tagPolicy.visibility,onChange:function(e){set('tagPolicy',Object.assign({},form.tagPolicy,{visibility:e.target.value}))}},h('option',{value:'shared_vocabulary_isolated_stats'},t('access.shared')),h('option',{value:'strict_per_library'},t('access.strict')))),
+            h(Switch,{id:'la-candidates',label:t('access.candidates'),checked:form.tagPolicy.allowCandidateTags,onChange:function(v){set('tagPolicy',Object.assign({},form.tagPolicy,{allowCandidateTags:v}))}}),
+            h(Switch,{id:'la-dedup',label:t('access.dedup'),checked:form.dedup.enabled,onChange:function(v){set('dedup',{enabled:v})}})):null),
         h('p', { className: 'la-form-note' }, h(Icon, { name: 'info', size: 14 }), h('span', null, isGlobal ? t('rules.globalDesc') : t(isNew ? 'rules.addDesc' : 'rules.editDesc'))))
       var title = isGlobal ? t('rules.editGlobalTitle') : (isNew ? t('rules.addTitle') : t('rules.editLibraryTitle'))
       var subtitle = isGlobal ? t('rules.globalDesc') : (isNew ? t('rules.addDesc') : t('rules.editDesc'))
@@ -2262,6 +2403,7 @@
         { id: 'assets', icon: 'folder', label: t('tab.assets') },
         { id: 'proposals', icon: 'inbox', label: t('tab.proposals'), count: pending.length, tone: pending.length ? 'amber' : null },
         { id: 'rules', icon: 'shield', label: t('tab.rules') },
+        { id: 'tags', icon: 'tag', label:t('tab.tags') },
         { id: 'health', icon: 'activity', label: t('tab.health'), count: issues.length, tone: issues.length ? 'error' : null }
       ]
       var panel = null
@@ -2269,8 +2411,10 @@
         panel = h(AssetsTab, { catalog: catalog, refreshKey: refreshKey, onOpen: function (id) { setDetailId(id) }, onCollect: function () { setCreateState({ mode: 'create' }) } })
       } else if (tab === 'proposals') {
         panel = h(ProposalsTab, { catalog: catalog, refreshBusy: refreshing, onRefresh: reload, onOpen: function (p) { setProposal(p) } })
+      } else if (tab === 'tags') {
+        panel = h(VocabularyTab,{catalog:catalog,refreshKey:refreshKey,onRefresh:reload,onToast:pushToast})
       } else if (tab === 'rules') {
-        panel = h(RulesTab, { catalog: catalog, onEdit: function (lib) { setRuleState({ kind: lib ? 'edit' : 'global', lib: lib }) }, onAdd: function () { setRuleState({ kind: 'add', lib: null }) } })
+        panel = h(RulesTab, { catalog: catalog, onGrant:function(lib){setRuleState({kind:'host',lib:lib})}, onEdit: function (lib) { setRuleState({ kind: lib ? 'edit' : 'global', lib: lib }) }, onAdd: function () { setRuleState({ kind: 'add', lib: null }) } })
       } else {
         panel = h(HealthTab, { catalog: catalog, onRefresh: reload, onToast: pushToast })
       }
@@ -2305,9 +2449,9 @@
         })),
         h('div', { className: 'la-panel-shell' }, panel),
         detailId ? h(DetailModal, { assetId: detailId, catalog: catalog, onClose: function () { setDetailId(null) }, onEdit: function (row) { setDetailId(null); setCreateState({ mode: 'edit', row: row }) }, onProposal: openProposalFromDetail, onToast: pushToast }) : null,
-        proposal ? h(ProposalDialog, { key: proposal.token, proposal: proposal, onClose: function () { setProposal(null); reload() }, onCommitted: handleCommitted, onRejected: handleRejected }) : null,
+        proposal ? h(ProposalDialog, { key: proposal.token, catalog:catalog, proposal: proposal, onClose: function () { setProposal(null); reload() }, onCommitted: handleCommitted, onRejected: handleRejected }) : null,
         createState ? h(CreateModal, { key: createState.mode + (createState.row ? ':' + createState.row.meta.id : ''), mode: createState.mode, row: createState.row, catalog: catalog, onClose: function () { setCreateState(null) }, onProposal: function (res) { setCreateState(null); setProposal(res) } }) : null,
-        ruleState ? h(RuleEditor, { key: ruleState.kind + ':' + (ruleState.lib ? ruleState.lib.id : 'global'), kind: ruleState.kind, lib: ruleState.lib, catalog: catalog, onClose: function () { setRuleState(null) }, onSaved: function () { setRuleState(null); pushToast('success', t('rules.saved')); reload() } }) : null,
+        ruleState ? h(RuleEditor, { key: ruleState.kind + ':' + (ruleState.lib ? ruleState.lib.id : 'global'), kind: ruleState.kind, lib: ruleState.lib, catalog: catalog, onClose: function () { setRuleState(null) }, onSaved: function (kind) { setRuleState(null); pushToast('success', t(kind==='host'?'access.changed':'rules.saved')); reload() } }) : null,
         h(ToastRegion, { toast: toast, onDismiss: function () { setToast(null) } }))
     }
 
@@ -2598,6 +2742,10 @@
 .la-rules-notes{display:flex;flex-direction:column;gap:6px;margin:12px 0 14px}
 .la-rules-notes p{display:flex;align-items:flex-start;gap:7px;font-size:12.3px;line-height:1.6;color:var(--la-muted);margin:0}
 .la-rules-notes .la-icon{flex:none;margin-top:2px}
+.la-review-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0;overflow-wrap:anywhere}
+.la-review-row .la-v-search{flex:1 1 200px;min-width:0}
+.la-rule-card summary,.la-form-section summary{cursor:pointer;font-weight:500}
+.la-rule-card strong{overflow-wrap:anywhere}
 .la-rule-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;margin-top:12px}
 .la-rule-card{display:flex;flex-direction:column;gap:12px;min-width:0;padding:16px;border-radius:14px;border:1px solid var(--dsw-alias-border-l1,var(--dsw-alias-border-l2));background:var(--dsw-alias-bg-base)}
 .la-rule-global{background:linear-gradient(135deg,color-mix(in srgb,var(--dsw-alias-brand-primary) 6%,var(--dsw-alias-bg-base)),var(--dsw-alias-bg-base) 72%)}
