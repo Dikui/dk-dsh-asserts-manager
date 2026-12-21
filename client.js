@@ -7,9 +7,7 @@
   var BRIDGE_URL = '/local-assets/api/dispatch'
   var PAGE_SIZE = 20
   var BUILTIN_LIBRARIES = ['experience', 'tools', 'materials', 'ideas', 'market', 'insights']
-  var REQUIRED_FIELDS = ['tags', 'summary', 'status', 'source', 'notes']
-  var PERMISSION_KEYS = ['search', 'read', 'plan']
-  var SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
+  var DEFAULT_LIBRARY_NAMES = { experience: '经验库', tools: '工具库', materials: '素材库', ideas: '灵感库', market: '市场库', insights: '认知库' }
   var DIFF_SKIP_ON_CREATE = ['id', 'schema_version', 'created_at', 'updated_at']
 
   /* ------------------------------------------------------------------ */
@@ -26,7 +24,6 @@
       'tabs.label': '资产中心导航',
       'tab.assets': '资产',
       'tab.proposals': '提案',
-      'tab.rules': '规则与权限',
       'tab.tags':'标签管理','v.search':'搜索标准名或别名','v.create':'新建标签','v.rename':'重命名','v.merge':'合并到','v.aliases':'维护别名','v.visibility':'可见范围','v.cleanup':'清理无引用标签','v.delete':'删除影响预览','v.name':'标准名称','v.owner':'所属库','v.private':'仅所属库私有','v.shared':'共享','v.count':'引用 {n} 条','v.apply':'确认变更','v.saved':'词表已更新','v.empty':'没有匹配的标签','v.block':'仍有引用，请先合并或移除引用。','v.warn':'保存会使待确认提案失效。删除后不会自动补回。','v.mergeHint':'旧名称将保留为别名，检索和统计合并；任一标签为私有时，结果为私有。','v.aliasHint':'用逗号分隔别名。','v.cleanHint':'以下 {n} 个无引用标签将被删除（含预置标签）',
       'tab.health': '索引健康',
       'stat.libraries': '个资产库',
@@ -45,14 +42,7 @@
       'setup.step2': '点击「初始化并连接」，让 DSH 保存本地资产中心的目录配置；插件会随即重载。',
       'setup.step3': '重载完成后，点击「重试连接」进入资产中心。',
       'setup.note': '你现有的文件不会被移动或修改。所有写入只发生在该专用目录内。',
-      'setup.agentNote': '六个内置库默认可提案，含检索和读取正文。请在「规则与权限」管理主机授权 agentLibraries。写入始终需要你确认。',
-      'access.levels': '不可见|可发现|可检索与查重|可阅读正文|可提案',
-      'access.host': '主机授权（本机 agentLibraries）', 'access.save': '更新主机授权',
-      'access.rule': '规则授权 · 高档包含低档', 'access.safe': '只读安全策略：必须由你确认，Agent 不可直接提交。',
-      'access.dimensions':'推荐维度（逗号分隔）','access.seeds':'种子推荐（已有标准标签，逗号分隔）',
-      'access.tree': '跨库判定顺序与易混边界 · 命中即停', 'access.compare': '对比新版推荐说明', 'access.adopt': '采用推荐说明',
-      'access.vocab': '标准词表可见范围', 'access.shared': '共享名称与别名，隔离统计', 'access.strict': '按授权库严格隔离',
-      'access.candidates': '允许 Agent 提议新标签', 'access.dedup': '提案前强制跨库查重',
+      'setup.agentNote': '六个内置库默认可提案，含检索和读取正文。写入始终需要你确认。',
       'review.switch': '切换至备选库', 'review.update': '改为更新原资产', 'review.reset': '恢复原提案', 'review.near': '近似标签',
       'review.create': '同意新建', 'review.alias_of': '设为已有标签别名', 'review.remove': '移除', 'review.target': '选择标准标签',
       'review.reason': '分类理由', 'review.similar': '相似资产', 'review.candidates': '候选标签 · 与资产一起确认',
@@ -67,7 +57,7 @@
       'setup.retry': '重试连接',
       'setup.waiting': '正在检查配置…',
       'load.title': '正在载入资产中心',
-      'load.desc': '正在读取资产库、规则与待确认提案…',
+      'load.desc': '正在读取资产库与待确认提案…',
       'error.title': '资产中心暂时无法打开',
       'error.desc': '读取目录时遇到问题：{message}',
       'error.retry': '重试',
@@ -133,8 +123,6 @@
       'detail.working': '正在生成提案…',
       'detail.archiveHint': '归档后资产仍保留在本地，可随时恢复到收集箱。',
       'detail.restoreHint': '恢复后资产回到收集箱，不会自动对 Agent 可见。',
-      'detail.promoteHint': '转为正式资产会按当前库的规则校验必填项。',
-      'detail.experiencePromoteBlocked': '请新建带日志 ZIP 的记录，核对后归档草稿',
       'detail.agentNote': '资产描述可被已授权的 Agent 检索与读取；原始证据与外部引用不会提供给 Agent。',
       'detail.summary': '摘要',
       'detail.noSummary': '暂无摘要',
@@ -243,7 +231,6 @@
       'create.mode.reference': '原位引用',
       'create.mode.reference.desc': '只记录已有工程中某个文件的路径，不复制、不修改原件。',
       'create.mode.managed': '受管保存',
-      'create.mode.referenceUnavailable': '尚未在 Host 配置中声明 bindings，暂时无法创建原位引用。',
       'edit.originalName': '原名称：{name}',
       'create.field.library': '资产库',
       'create.field.libraryPlaceholder': '选择资产库',
@@ -279,8 +266,6 @@
       'create.field.notesPlaceholder': '补充使用注意事项、上下文或后续想法',
       'create.field.custom': '自定义字段（JSON，可选）',
       'create.field.customPlaceholder': '如 {"difficulty": "beginner"}',
-      'create.ruleHint.required': '当前生效的必填项：{fields}',
-      'create.ruleHint.none': '当前库没有必填项。',
       'create.submit.create': '生成新建提案',
       'create.submit.update': '生成修改提案',
       'create.working': '正在生成提案…',
@@ -297,65 +282,24 @@
       'create.evidenceNeedsExperience': '「受限证据」仅适用于经验库。',
       'create.evidenceNeedsFile': '已勾选受限证据，请填写日志 ZIP 的绝对路径。',
       'create.evidenceNeedsZip': '受限证据需要 .zip 格式的 DSH 日志包（不超过 128 MiB）。',
-      'create.activeExperienceNeedsEvidence': '经验库的正式资产必须附带原始记录：请导入 ZIP 并勾选「作为受限证据保存」，或先保存到收集箱。',
-      'create.missingRequired': '转为正式资产前需要填写必填项：{fields}。',
       'create.planError': '生成提案失败：{message}',
-      'rules.title': '规则与权限',
-      'rules.desc': '规则决定 Agent 能发现、读取和提议哪些资产，以及哪些字段为必填项。Agent 只能遵守规则，不能修改它们。',
-      'rules.effectiveNote': '权限取全局、单库和主机中的最高档。只有三处均不可见才能隐藏该库。必填项和推荐列表合并去重，查重与候选标签任一处开启即生效。',
-      'access.changed':'主机授权已保存。请核对重载后的生效档位。', 'access.open':'主机授权',
-      'v.destroy':'永久删除 {n} 个标签','v.deleted':'已删除 {n} 个标签','access.limits':'推荐 3～5 个，不凑数。单次最多新增 2 个，可见标准标签不足 30 个时放宽至 4 个。',
-      'rules.globalName': '全局默认',
-      'rules.addLibrary': '新增资产库',
-      'rules.edit': '编辑规则',
-      'rules.editLibraryTitle': '编辑资产库规则',
-      'rules.editGlobalTitle': '编辑全局规则',
-      'rules.addTitle': '新增资产库',
-      'rules.addDesc': '新库会在资产根目录下创建同名目录，并立即出现在筛选与规则列表中。',
-      'rules.editDesc': '保存后规则立即生效，所有待确认提案会失效并需要重新生成。',
-      'rules.globalDesc': '适用于全部资产库；实际生效时与各库规则合并。',
-      'rules.customBadge': '自定义库',
-      'rules.builtinBadge': '内置库',
-      'rules.libraryId': '库标识',
-      'rules.libraryIdPlaceholder': '如 research-notes',
-      'rules.libraryIdHint': '仅小写字母、数字和短横线；创建后不可修改。',
-      'rules.libraryName': '库名称',
-      'rules.libraryNamePlaceholder': '如 研究笔记',
-      'rules.instructions': '使用说明',
-      'rules.instructionsPlaceholder': '告诉 Agent 这个库放什么、何时使用、如何整理…',
-      'rules.instructionsHint': '写入该库的 instructions 字段，供 Agent 阅读。',
-      'rules.instructionsEmpty': '尚未填写使用说明',
-      'rules.required': '必填字段',
-      'rules.requiredHint': '资产转为正式启用前必须填写这些字段。',
-      'rules.permissions': 'Agent 权限',
-      'rules.permissionsHint': '实际权限同时受全局规则限制。',
-      'rules.perm.search': '检索',
-      'rules.perm.search.desc': '允许发现并搜索该库的资产描述',
-      'rules.perm.read': '读取',
-      'rules.perm.read.desc': '允许查看描述和受管描述入口的文本',
-      'rules.perm.plan': '提议',
-      'rules.perm.plan.desc': '允许生成变更提案，仍需你确认后才会写入',
-      'rules.effective': '实际生效',
-      'rules.effectiveOn': '生效',
-      'rules.effectiveOff': '未生效',
-      'rules.requiredSummary': '必填：{fields}',
-      'rules.requiredNone': '无必填项',
-      'rules.field.tags': '标签',
-      'rules.field.summary': '摘要',
-      'rules.field.status': '状态',
-      'rules.field.source': '来源',
-      'rules.field.notes': '备注',
-      'rules.invalidatedNote': '保存规则会使全部待确认提案失效。',
-      'rules.save': '保存规则',
-      'rules.saveWorking': '正在保存…',
-      'rules.addSubmit': '创建资产库',
-      'rules.addWorking': '正在创建…',
-      'rules.saved': '规则已保存，规则变更前的待确认提案已失效。',
-      'rules.libraryIdInvalid': '库标识只能包含小写字母、数字和短横线。',
-      'rules.libraryIdExists': '已存在同名资产库，请换一个标识。',
-      'rules.libraryNameRequired': '请填写库名称。',
-      'rules.saveError': '保存失败：{message}',
-      'rules.permissionNote': '已开启的权限才可被 Agent 使用；关闭检索后，该库不会出现在 Agent 的目录中。',
+      'v.destroy':'永久删除 {n} 个标签','v.deleted':'已删除 {n} 个标签',
+      'library.add': '新增库',
+      'library.rename': '重命名',
+      'library.addTitle': '新增库',
+      'library.addDesc': '输入名称创建新资产库。',
+      'library.renameTitle': '重命名资产库',
+      'library.renameDesc': '仅修改显示名称，库标识和内容保持不变。',
+      'library.name': '库名称',
+      'library.namePlaceholder': '如 研究笔记',
+      'library.nameRequired': '请填写库名称。',
+      'library.addSubmit': '创建资产库',
+      'library.renameSubmit': '保存名称',
+      'library.working': '正在保存…',
+      'library.savedAdd': '已新增资产库「{name}」。',
+      'library.savedRename': '已将资产库重命名为「{name}」。',
+      'library.renameNamed': '重命名「{name}」',
+      'library.invalidatesPending': '保存会清空 {n} 条待确认提案，需要重新生成。',
       'health.title': '索引健康',
       'health.desc': '索引由资产目录的清单重建而来，仅用于检索，不是主要数据源。发现异常时可手动重建；重建不会修改任何资产内容。',
       'health.rebuild': '重建索引',
@@ -387,7 +331,6 @@
       'tabs.label': 'Asset center navigation',
       'tab.assets': 'Assets',
       'tab.proposals': 'Proposals',
-      'tab.rules': 'Rules & access',
       'tab.tags':'Tags','v.search':'Search names or aliases','v.create':'New tag','v.rename':'Rename','v.merge':'Merge into','v.aliases':'Edit aliases','v.visibility':'Visibility','v.cleanup':'Clean up unused tags','v.delete':'Preview deletion','v.name':'Canonical name','v.owner':'Owning library','v.private':'Private to owner library','v.shared':'Shared','v.count':'{n} references','v.apply':'Confirm changes','v.saved':'Vocabulary updated','v.empty':'No matching tags','v.block':'Merge or remove references before deleting.','v.warn':'Changes invalidate pending proposals. Deleted presets will not return.','v.mergeHint':'Old names become aliases, searches and statistics are combined. Private status is preserved.','v.aliasHint':'Separate aliases with commas.','v.cleanHint':'These {n} unused tags will be deleted, including presets',
       'tab.health': 'Index health',
       'stat.libraries': 'libraries',
@@ -406,14 +349,7 @@
       'setup.step2': 'Choose Initialize and connect so DSH saves the directory for Local Assets. The plugin reloads right after that.',
       'setup.step3': 'Once it has reloaded, choose Retry connection to enter Local Assets.',
       'setup.note': 'Your existing files are never moved or changed. All writes stay inside that dedicated directory.',
-      'setup.agentNote': 'Agents can propose, search and read content in all six built-in libraries by default. Manage agentLibraries in Rules & access. Writes always require your confirmation.',
-      'access.levels': 'Hidden|Discover|Search and deduplicate|Read content|Propose',
-      'access.host': 'Host grant (local agentLibraries)', 'access.save': 'Update host access',
-      'access.rule': 'Rule grant · includes lower levels', 'access.safe': 'Read-only policy: you must confirm. Agents cannot commit directly.',
-      'access.dimensions':'Suggested dimensions (comma-separated)','access.seeds':'Seed suggestions (existing tags, comma-separated)',
-      'access.tree': 'Classification order and boundaries · first match wins', 'access.compare': 'Compare recommended wording', 'access.adopt': 'Use recommendation',
-      'access.vocab': 'Vocabulary visibility', 'access.shared': 'Share names and aliases, isolate statistics', 'access.strict': 'Isolate by authorized library',
-      'access.candidates': 'Allow suggested tags', 'access.dedup': 'Require cross-library duplicate checks',
+      'setup.agentNote': 'Agents can propose, search and read content in all six built-in libraries by default. Writes always require your confirmation.',
       'review.switch': 'Switch to alternative', 'review.update': 'Update original instead', 'review.reset': 'Reset proposal', 'review.near': 'Similar tags',
       'review.create': 'Create tag', 'review.alias_of': 'Alias of existing tag', 'review.remove': 'Remove', 'review.target': 'Select canonical tag',
       'review.reason': 'Classification', 'review.similar': 'Similar assets', 'review.candidates': 'Suggested tags · confirm with asset',
@@ -428,7 +364,7 @@
       'setup.retry': 'Retry connection',
       'setup.waiting': 'Checking configuration…',
       'load.title': 'Opening Local Assets',
-      'load.desc': 'Reading libraries, rules and pending proposals…',
+      'load.desc': 'Reading libraries and pending proposals…',
       'error.title': 'Local Assets cannot open yet',
       'error.desc': 'Reading the catalog failed: {message}',
       'error.retry': 'Retry',
@@ -494,8 +430,6 @@
       'detail.working': 'Preparing proposal…',
       'detail.archiveHint': 'Archived assets stay on disk and can be restored to the inbox at any time.',
       'detail.restoreHint': 'Restored assets return to the inbox and are not immediately visible to agents.',
-      'detail.promoteHint': 'Promoting checks the required fields of this library\'s effective rules.',
-      'detail.experiencePromoteBlocked': 'Create a new record with a log ZIP, verify it, then archive this draft.',
       'detail.agentNote': 'Authorized agents may search and read descriptions. Raw evidence and external references are never exposed to agents.',
       'detail.summary': 'Summary',
       'detail.noSummary': 'No summary yet',
@@ -604,7 +538,6 @@
       'create.mode.reference': 'Reference in place',
       'create.mode.reference.desc': 'Record the path of a file in an existing project. Nothing is copied or modified.',
       'create.mode.managed': 'Managed copy',
-      'create.mode.referenceUnavailable': 'No bindings are declared in the Host configuration, so references are unavailable.',
       'edit.originalName': 'Original name: {name}',
       'create.field.library': 'Library',
       'create.field.libraryPlaceholder': 'Choose a library',
@@ -640,8 +573,6 @@
       'create.field.notesPlaceholder': 'Caveats, context or follow-up thoughts',
       'create.field.custom': 'Custom fields (JSON, optional)',
       'create.field.customPlaceholder': 'e.g. {"difficulty": "beginner"}',
-      'create.ruleHint.required': 'Currently required fields: {fields}',
-      'create.ruleHint.none': 'This library has no required fields.',
       'create.submit.create': 'Prepare create proposal',
       'create.submit.update': 'Prepare edit proposal',
       'create.working': 'Preparing proposal…',
@@ -658,65 +589,24 @@
       'create.evidenceNeedsExperience': 'Restricted evidence is available only for the experience library.',
       'create.evidenceNeedsFile': 'Restricted evidence is selected. Enter the absolute path of the log ZIP.',
       'create.evidenceNeedsZip': 'Restricted evidence requires a DSH log ZIP (up to 128 MiB).',
-      'create.activeExperienceNeedsEvidence': 'Active assets in the experience library require the raw record: import a ZIP and select Keep as restricted evidence, or save to the inbox first.',
-      'create.missingRequired': 'Fill in these required fields before activating: {fields}.',
       'create.planError': 'Could not prepare proposal: {message}',
-      'rules.title': 'Rules & access',
-      'rules.desc': 'Rules decide which assets agents can find, read and propose changes to, and which fields are required. Agents obey rules but can never change them.',
-      'rules.effectiveNote': 'The highest global, library or host grant wins. Set all three to hidden to hide a library. Required fields and suggestions combine. Either rule can enable duplicate checks or candidate tags.',
-      'access.changed':'Host access saved. Check the effective level after reload.', 'access.open':'Host access',
-      'v.destroy':'Permanently delete {n} tags','v.deleted':'Deleted {n} tags','access.limits':'Aim for 3–5 relevant tags. Add at most 2 new tags, or 4 when fewer than 30 are visible.',
-      'rules.globalName': 'Global defaults',
-      'rules.addLibrary': 'Add library',
-      'rules.edit': 'Edit rule',
-      'rules.editLibraryTitle': 'Edit library rule',
-      'rules.editGlobalTitle': 'Edit global rule',
-      'rules.addTitle': 'Add a library',
-      'rules.addDesc': 'A folder with the same name will be created under the asset root, and the library appears immediately in filters and rules.',
-      'rules.editDesc': 'Saving applies the rule at once. Every pending proposal becomes invalid and must be recreated.',
-      'rules.globalDesc': 'Applies to every library and is combined with each library rule.',
-      'rules.customBadge': 'Custom',
-      'rules.builtinBadge': 'Built-in',
-      'rules.libraryId': 'Library ID',
-      'rules.libraryIdPlaceholder': 'e.g. research-notes',
-      'rules.libraryIdHint': 'Lowercase letters, digits and hyphens only. It cannot change later.',
-      'rules.libraryName': 'Display name',
-      'rules.libraryNamePlaceholder': 'e.g. Research notes',
-      'rules.instructions': 'Instructions',
-      'rules.instructionsPlaceholder': 'Tell agents what belongs here, when to use it and how to organize it…',
-      'rules.instructionsHint': 'Written to this library\'s instructions field for agents to read.',
-      'rules.instructionsEmpty': 'No instructions yet',
-      'rules.required': 'Required fields',
-      'rules.requiredHint': 'Assets must fill these in before they can become active.',
-      'rules.permissions': 'Capabilities',
-      'rules.permissionsHint': 'Effective permissions are also limited by global rules.',
-      'rules.perm.search': 'Search',
-      'rules.perm.search.desc': 'Discover and search descriptions in this library',
-      'rules.perm.read': 'Read',
-      'rules.perm.read.desc': 'Read descriptions and text from managed description entries',
-      'rules.perm.plan': 'Propose',
-      'rules.perm.plan.desc': 'Prepare change proposals for this library (still requires your confirmation)',
-      'rules.effective': 'Effective',
-      'rules.effectiveOn': 'On',
-      'rules.effectiveOff': 'Off',
-      'rules.requiredSummary': 'Required: {fields}',
-      'rules.requiredNone': 'No required fields',
-      'rules.field.tags': 'Tags',
-      'rules.field.summary': 'Summary',
-      'rules.field.status': 'Status',
-      'rules.field.source': 'Source',
-      'rules.field.notes': 'Notes',
-      'rules.invalidatedNote': 'Saving rules invalidates every pending proposal.',
-      'rules.save': 'Save rule',
-      'rules.saveWorking': 'Saving…',
-      'rules.addSubmit': 'Create library',
-      'rules.addWorking': 'Creating…',
-      'rules.saved': 'Rules saved. Proposals created before the change are now invalid.',
-      'rules.libraryIdInvalid': 'The library ID may contain only lowercase letters, digits and hyphens.',
-      'rules.libraryIdExists': 'A library with this ID already exists.',
-      'rules.libraryNameRequired': 'Enter a library name.',
-      'rules.saveError': 'Save failed: {message}',
-      'rules.permissionNote': 'Agents can use only enabled capabilities. With search off, this library never appears in an agent\'s catalog.',
+      'v.destroy':'Permanently delete {n} tags','v.deleted':'Deleted {n} tags',
+      'library.add': 'Add library',
+      'library.rename': 'Rename',
+      'library.addTitle': 'Add library',
+      'library.addDesc': 'Enter a name to create a new asset library.',
+      'library.renameTitle': 'Rename library',
+      'library.renameDesc': 'Changes only the display name; the library ID and contents stay unchanged.',
+      'library.name': 'Library name',
+      'library.namePlaceholder': 'e.g. Research notes',
+      'library.nameRequired': 'Enter a library name.',
+      'library.addSubmit': 'Create library',
+      'library.renameSubmit': 'Save name',
+      'library.working': 'Saving…',
+      'library.savedAdd': 'Added library “{name}”.',
+      'library.savedRename': 'Renamed library to “{name}”.',
+      'library.renameNamed': 'Rename “{name}”',
+      'library.invalidatesPending': 'Saving clears {n} pending proposals; they will need to be recreated.',
       'health.title': 'Index health',
       'health.desc': 'The index is derived from asset manifests and is used only for retrieval; it is never the source of truth. Rebuild it when something looks wrong. Rebuilding never modifies asset content.',
       'health.rebuild': 'Rebuild index',
@@ -815,7 +705,6 @@
     }
     return out
   }
-  function isSlug(s) { return typeof s === 'string' && s.length <= 80 && SLUG_RE.test(s) }
   function isSafeRelPath(p) {
     if (typeof p !== 'string' || !p || p.length > 1024) return false
     if (/[\\:]/.test(p)) return false
@@ -825,33 +714,6 @@
       if (!part || part === '.' || part === '..') return false
     }
     return true
-  }
-  function normalizePermissions(p) {
-    var src = isObject(p) ? p : {}
-    var out = {}
-    for (var i = 0; i < PERMISSION_KEYS.length; i++) out[PERMISSION_KEYS[i]] = !!src[PERMISSION_KEYS[i]]
-    return out
-  }
-  function normalizeRequired(req) {
-    var out = []
-    if (!Array.isArray(req)) return out
-    for (var i = 0; i < REQUIRED_FIELDS.length; i++) if (req.indexOf(REQUIRED_FIELDS[i]) >= 0) out.push(REQUIRED_FIELDS[i])
-    return out
-  }
-  function effectiveRequired(lib, global) {
-    var out = normalizeRequired(global && global.required)
-    var own = normalizeRequired(lib && lib.required)
-    for (var i = 0; i < own.length; i++) if (out.indexOf(own[i]) < 0) out.push(own[i])
-    return out
-  }
-  function effectivePermissions(lib, global) {
-    var out = {}
-    var g = normalizePermissions(global && global.permissions)
-    var own = normalizePermissions(lib && lib.permissions)
-    out.plan = g.plan || own.plan
-    out.read = out.plan || g.read || own.read
-    out.search = out.read || g.search || own.search
-    return out
   }
   function libraryName(lib) {
     if (lib && BUILTIN_LIBRARIES.indexOf(lib.id) >= 0) return 'lib.' + lib.id
@@ -873,17 +735,6 @@
     var source = trimStr(f.source)
     if (source) input.source = source
     return input
-  }
-  function missingRequiredFields(required, meta) {
-    var out = []
-    for (var i = 0; i < required.length; i++) {
-      var k = required[i]
-      var present
-      if (k === 'tags') present = !!meta.tags && meta.tags.length > 0
-      else present = typeof meta[k] === 'string' && meta[k].trim().length > 0
-      if (!present) out.push(k)
-    }
-    return out
   }
   function formToPatch(form, meta) {
     var patch = {}
@@ -930,9 +781,6 @@
       if (!lib || lib.id !== 'experience') return 'evidenceNeedsExperience'
       if (mode !== 'file' || !trimStr(form.sourceFile)) return 'evidenceNeedsFile'
       if (!/\.zip$/i.test(trimStr(form.sourceFile))) return 'evidenceNeedsZip'
-    }
-    if (lib && lib.id === 'experience' && form.lifecycle === 'active') {
-      if (!(mode === 'file' && form.evidence && trimStr(form.sourceFile))) return 'activeExperienceNeedsEvidence'
     }
     if (trimStr(form.customText)) {
       var parsed
@@ -987,27 +835,12 @@
     if (!Object.keys(result.patch).length) return null
     return { op: 'update', id: meta.id, version: row.version, patch: result.patch }
   }
-  function buildLibraryPayload(rule, configVersion) {
-    return {
-      configVersion: configVersion,
-      library: {
-        id: rule.id,
-        name: trimStr(rule.name),
-        instructions: typeof rule.instructions === 'string' ? rule.instructions : '',
-        required: normalizeRequired(rule.required),
-        permissions: normalizePermissions(rule.permissions)
-      }
-    }
-  }
-  function buildGlobalPayload(rule, configVersion) {
-    return {
-      configVersion: configVersion,
-      global: {
-        instructions: typeof rule.instructions === 'string' ? rule.instructions : '',
-        required: normalizeRequired(rule.required),
-        permissions: normalizePermissions(rule.permissions)
-      }
-    }
+  function buildLibraryPayload(lib, configVersion) {
+    var name = trimStr(lib && lib.name)
+    var id = trimStr(lib && lib.id)
+    var library = { name: name }
+    if (id) library.id = id
+    return { configVersion: configVersion, library: library }
   }
   function diffMeta(before, after) {
     var a = after || {}
@@ -1053,26 +886,17 @@
     BRIDGE_URL: BRIDGE_URL,
     PAGE_SIZE: PAGE_SIZE,
     BUILTIN_LIBRARIES: BUILTIN_LIBRARIES,
-    REQUIRED_FIELDS: REQUIRED_FIELDS,
-    PERMISSION_KEYS: PERMISSION_KEYS,
     MESSAGES: MESSAGES,
     dispatch: dispatch,
     trimStr: trimStr,
     deepEqual: deepEqual,
     normalizeTags: normalizeTags,
-    isSlug: isSlug,
     isSafeRelPath: isSafeRelPath,
-    normalizePermissions: normalizePermissions,
-    normalizeRequired: normalizeRequired,
-    effectiveRequired: effectiveRequired,
-    effectivePermissions: effectivePermissions,
     buildSearchInput: buildSearchInput,
-    missingRequiredFields: missingRequiredFields,
     validateCreateForm: validateCreateForm,
     buildCreateInput: buildCreateInput,
     buildUpdateInput: buildUpdateInput,
     buildLibraryPayload: buildLibraryPayload,
-    buildGlobalPayload: buildGlobalPayload,
     diffMeta: diffMeta,
     parseJsonObject: parseJsonObject
   }
@@ -1151,8 +975,11 @@
     }
     function formatError(err) { return (err && err.message) || t('common.unknown') }
     function libLabel(lib) {
-      if (lib && lib.id === 'insights' && lib.name && lib.name !== '认知库') return lib.name
-      return lib && BUILTIN_LIBRARIES.indexOf(lib.id) >= 0 ? t('lib.' + lib.id) : (lib && lib.name) || '—'
+      if (!lib) return '—'
+      if (BUILTIN_LIBRARIES.indexOf(lib.id) >= 0) {
+        return lib.name && lib.name !== DEFAULT_LIBRARY_NAMES[lib.id] ? lib.name : t('lib.' + lib.id)
+      }
+      return lib.name || '—'
     }
     function libraryName(catalog,id){
       return libLabel(catalogLibraries(catalog).find(function(l){return l.id===id})||{id:id,name:id})
@@ -1353,7 +1180,7 @@
     function formatValue(value, field) {
       if (value === undefined || value === null) return { empty: true, text: t('value.empty'), mono: false }
       if (Array.isArray(value)) {
-        if (field === 'tags' || field === 'required') {
+        if (field === 'tags') {
           if (!value.length) return { empty: true, text: t('value.empty'), mono: false }
           return { empty: false, text: value.join(' · '), mono: false }
         }
@@ -1404,6 +1231,7 @@
           if (!data || !data.meta) { setState({ status: 'missing', data: null, error: null }); return }
           setState({ status: 'ready', data: data, error: null })
           var meta = data.meta
+          if (!meta.entry && !meta.evidence) { setContent({ status: 'ready', text: '', error: null }); return }
           var restricted = meta.evidence || (meta.storage && meta.storage.mode !== 'managed') || meta.library === 'experience'
           if (restricted) { setContent({ status: 'restricted', text: null, error: null }); return }
           setContent({ status: 'loading', text: null, error: null })
@@ -1457,7 +1285,7 @@
         footer = h(React.Fragment, null,
           meta.lifecycle !== 'archived' ? h(Button, { icon: 'archive', busy: busy === 'archive', disabled: !!busy, onClick: function () { runOp('archive') }, title: t('detail.archiveHint') }, t('detail.archive')) : null,
           meta.lifecycle === 'archived' ? h(Button, { icon: 'inbox', busy: busy === 'restore', disabled: !!busy, onClick: function () { runOp('restore') }, title: t('detail.restoreHint') }, t('detail.restore')) : null,
-          (meta.lifecycle === 'inbox' && !(meta.library === 'experience' && !meta.evidence)) ? h(Button, { icon: 'arrowUp', busy: busy === 'promote', disabled: !!busy, onClick: function () { runOp('promote') }, title: t('detail.promoteHint') }, t('detail.promote')) : null,
+          meta.lifecycle === 'inbox' ? h(Button, { icon: 'arrowUp', busy: busy === 'promote', disabled: !!busy, onClick: function () { runOp('promote') } }, t('detail.promote')) : null,
           h(Button, { icon: 'edit', variant: 'primary', disabled: !!busy, onClick: function () { props.onEdit({ meta: meta, rel: data.rel, version: data.version }) } }, t('detail.edit')))
       }
 
@@ -1499,7 +1327,6 @@
           h('div', { className: 'la-detail-tags' },
             meta.tags && meta.tags.length ? meta.tags.map(function (tag) { return h(TagPill, { key: tag }, tag) }) : h('span', { className: 'la-value-empty' }, t('detail.noTags'))),
           meta.lifecycle === 'archived' ? h('p', { className: 'la-inline-hint' }, h(Icon, { name: 'info', size: 14 }), t('detail.archiveHint')) : null,
-          (meta.lifecycle === 'inbox' && meta.library === 'experience' && !meta.evidence) ? h('p', { className: 'la-inline-hint', 'data-promote-blocked': 'true' }, h(Icon, { name: 'info', size: 14 }), t('detail.experiencePromoteBlocked')) : null,
           h('section', { className: 'la-detail-section' },
             h('h3', { className: 'la-section-title' }, t('detail.notes')),
             h('p', { className: 'la-detail-notes' + (meta.notes ? '' : ' la-value-empty') }, meta.notes || t('detail.noNotes'))),
@@ -1560,7 +1387,8 @@
       var [q, setQ] = useState('')
       var [search, setSearch] = useState('')
       var [tags, setTags] = useState([])
-      var [filters, setFilters] = useState({ library: '', lifecycle: '', category: '', status: '', source: '' })
+      var [otherFilters, setFilters] = useState({ lifecycle: '', category: '', status: '', source: '' })
+      var filters = Object.assign({ library: props.focusLibrary || '' }, otherFilters)
       var [more, setMore] = useState(false)
       var [offset, setOffset] = useState(0)
       var [retry, setRetry] = useState(0)
@@ -1589,10 +1417,14 @@
       }, [search, filterKey, offset, retry, props.refreshKey])
 
       var activeFilterCount = tags.length + ['library', 'lifecycle', 'category', 'status', 'source'].filter(function (k) { return !!filters[k] }).length
-      function setFilter(key, val) { setFilters(function (prev) { var next = {}; for (var k in prev) next[k] = prev[k]; next[key] = val; return next }) }
+      function setFilter(key, val) {
+        if (key === 'library') return props.onLibraryChange(val)
+        setFilters(function (prev) { var next = {}; for (var k in prev) next[k] = prev[k]; next[key] = val; return next })
+      }
       function clearAll() {
         setQ(''); setSearch(''); setTags([])
-        setFilters({ library: '', lifecycle: '', category: '', status: '', source: '' })
+        setFilters({ lifecycle: '', category: '', status: '', source: '' })
+        props.onLibraryChange('')
         setOffset(0)
       }
       function clearSearch() { setQ(''); setSearch(''); setOffset(0) }
@@ -1631,7 +1463,7 @@
       } else if (state.status === 'error') {
         results = h('div', { className: 'la-state-card' }, h(EmptyState, { icon: 'alertTriangle', title: t('assets.error', { message: state.error }), action: h(Button, { icon: 'refresh', onClick: function () { setRetry(retry + 1) } }, t('assets.retry')) }))
       } else if (!state.items.length) {
-        results = h('div', { className: 'la-state-card' }, hasAnyQuery
+        results = h('div', { className: 'la-state-card' }, search || activeFilterCount > (filters.library ? 1 : 0)
           ? h(EmptyState, { icon: 'search', title: t('assets.empty.titleSearch'), desc: t('assets.empty.descSearch'), action: h(Button, { icon: 'refresh', onClick: clearAll }, t('assets.clearFilters')) })
           : h(EmptyState, { icon: 'inbox', title: t('assets.empty.title'), desc: t('assets.empty.desc'), action: h(Button, { variant: 'primary', icon: 'plus', onClick: props.onCollect }, t('header.collect')) }))
       } else {
@@ -1648,6 +1480,7 @@
               h(Button, { size: 'sm', disabled: loading || offset + PAGE_SIZE >= total, onClick: function () { setOffset(offset + PAGE_SIZE) } }, h(React.Fragment, null, t('assets.next'), h(Icon, { name: 'chevronRight', size: 16 }))))))
       }
 
+      var selectedLib = libs.filter(function (l) { return l.id === filters.library })[0] || null
       return h('section', { className: 'la-tab-panel', id: 'la-panel-assets', 'aria-labelledby': 'la-tab-assets', tabIndex: -1 },
         h('div', { className: 'la-toolbar' },
           h('div', { className: 'la-search' },
@@ -1658,13 +1491,17 @@
             h(Icon, { name: 'list', size: 16 }), h('span', null, t(more ? 'assets.lessFilters' : 'assets.moreFilters')),
             activeFilterCount ? h('span', { className: 'la-count-dot' }, activeFilterCount) : null,
             h(Icon, { name: 'chevronDown', size: 14 }))),
-        h('div', { className: 'la-lib-chips', role: 'group', 'aria-label': t('field.library') },
-          h('button', { type: 'button', className: 'la-chip' + (!filters.library ? ' la-chip-active' : ''), 'aria-pressed': !filters.library ? 'true' : 'false', onClick: function () { setFilter('library', '') } }, t('assets.all')),
-          libs.map(function (lib) {
-            var active = filters.library === lib.id
-            return h('button', { type: 'button', key: lib.id, className: 'la-chip' + (active ? ' la-chip-active' : ''), 'aria-pressed': active ? 'true' : 'false', onClick: function () { setFilter('library', active ? '' : lib.id) } },
-              h(Icon, { name: LIBRARY_ICONS[lib.id] || 'folder', size: 15 }), h('span', null, libLabel(lib)))
-          })),
+        h('div', { className: 'la-lib-bar' },
+          h('div', { className: 'la-lib-chips', role: 'group', 'aria-label': t('field.library') },
+            h('button', { type: 'button', className: 'la-chip' + (!filters.library ? ' la-chip-active' : ''), 'aria-pressed': !filters.library ? 'true' : 'false', onClick: function () { setFilter('library', '') } }, t('assets.all')),
+            libs.map(function (lib) {
+              var active = filters.library === lib.id
+              return h('button', { type: 'button', key: lib.id, className: 'la-chip' + (active ? ' la-chip-active' : ''), 'aria-pressed': active ? 'true' : 'false', onClick: function () { setFilter('library', active ? '' : lib.id) } },
+                h(Icon, { name: LIBRARY_ICONS[lib.id] || 'folder', size: 15 }), h('span', null, libLabel(lib)))
+            })),
+          h('div', { className: 'la-lib-actions' },
+            h(Button, { size: 'sm', icon: 'plus', onClick: function () { if (props.onAddLibrary) props.onAddLibrary() } }, t('library.add')),
+            selectedLib ? h(Button, { size: 'sm', icon: 'edit', title: t('library.renameNamed', { name: libLabel(selectedLib) }), onClick: function () { props.onRenameLibrary(selectedLib) } }, t('library.rename')) : null)),
         filterPanel,
         h('div', { className: 'la-list-head' },
           h('span', { className: 'la-list-count', 'aria-live': 'polite' }, loading ? t('assets.loading') : t('assets.resultCount', { n: total })),
@@ -1706,78 +1543,6 @@
                   p.warnings && p.warnings.length ? h('span', { className: 'la-warn-text' }, h(Icon, { name: 'alertTriangle', size: 13 }), t('health.issuesCount', { n: p.warnings.length })) : null)),
               h('span', { className: 'la-proposal-go' }, h(Icon, { name: 'chevronRight', size: 18 })))
           })))
-    }
-
-    var levels = ['none','discover','search','read','propose']
-    function levelText(level) {
-      var n = Math.max(0, levels.indexOf(level))
-      return n + ' · ' + t('access.levels').split('|')[n] + ' (' + levels[n] + ')'
-    }
-    function levelSelect(label, value, change) {
-      return h('label', {className:'la-form-help'}, label,
-        h('select', {className:'la-select', value:value, onChange:function(e){change(e.target.value)}}, levels.map(function(k){return h('option',{key:k,value:k},levelText(k))})))
-    }
-
-    function RequiredList(props) {
-      var req = props.required || []
-      if (!req.length) return h('span', { className: 'la-muted la-small' }, t('rules.requiredNone'))
-      return h('span', { className: 'la-req-tags' }, req.map(function (f) { return h(Badge, { key: f, tone: 'neutral', small: true }, t('field.' + f)) }))
-    }
-
-    function RulesTab(props) {
-      var catalog = props.catalog
-      var libs = catalogLibraries(catalog)
-      var global = catalog.global || { instructions: '', required: [], permissions: {} }
-      return h('section', { className: 'la-tab-panel', id: 'la-panel-rules', 'aria-labelledby': 'la-tab-rules', tabIndex: -1 },
-        h('div', { className: 'la-section-head' },
-          h('p', { className: 'la-section-desc' }, t('rules.desc')),
-          h(Button, { icon: 'plus', variant: 'secondary', onClick: props.onAdd }, t('rules.addLibrary'))),
-        h('div', { className: 'la-rules-notes' },
-          h('p',null,h(Icon,{name:'shield'}),t('access.safe')),
-          h('p', null, h(Icon, { name: 'info', size: 15 }), h('span', null, t('rules.effectiveNote'))),
-          h('p', null, h(Icon, { name: 'alertTriangle', size: 15 }), h('span', null, t('rules.invalidatedNote')))),
-        h('div', { className: 'la-rule-card la-rule-global' },
-          h('div', { className: 'la-rule-head' },
-            h('div', { className: 'la-rule-title-wrap' },
-              h('span', { className: 'la-rule-icon la-tone-neutral' }, h(Icon, { name: 'shield', size: 19 })),
-              h('div', null,
-                h('h3', { className: 'la-rule-title' }, t('rules.globalName'), ' ', h(Badge, { tone: 'brand', small: true }, t('rules.effective'))),
-                h('p', { className: 'la-rule-sub' }, t('rules.globalDesc')))),
-            h(Button, { size: 'sm', icon: 'edit', onClick: function () { props.onEdit(null) } }, t('rules.edit'))),
-          h('div', { className: 'la-rule-body' },
-            global.decisionTree ? h('details',null,h('summary',null,t('access.tree')),
-              h('ol',null,global.decisionTree.map(function(step){return h('li',{key:step.layer},step.layer,' · ',Object.entries(step).slice(1).map(function(pair){return pair.join('：')}).join('；'))})),
-              global.boundaries.map(function(pair){return h('p',{key:pair.join()},pair[0],' / ',pair[1],' · ',pair[2])})) : null,
-            global.tagPolicy ? h('p',{className:'la-rule-instructions'},t(global.tagPolicy.visibility==='strict_per_library'?'access.strict':'access.shared'),' · ',global.tagPolicy.naming,' ',t('access.limits')) : null,
-            h('div', { className: 'la-rule-row' }, h('span', { className: 'la-rule-label' }, t('rules.instructions')), h('p', { className: 'la-rule-instructions' + (global.instructions ? '' : ' la-muted') }, global.instructions || t('rules.instructionsEmpty'))),
-            h('div', { className: 'la-rule-row la-rule-row-split' },
-              h('div', null, h('span', { className: 'la-rule-label' }, t('rules.required')), h('div', { className: 'la-rule-value' }, h(RequiredList, { required: normalizeRequired(global.required) }))),
-              h('div', null, h('span', { className: 'la-rule-label' }, t('rules.permissions')), h('div', { className: 'la-rule-value' }, levelText(global.level)))))),
-        h('div', { className: 'la-rule-grid' }, libs.map(function (lib) {
-          var tone = LIBRARY_TONES[lib.id] || 'neutral'
-          var builtin = BUILTIN_LIBRARIES.indexOf(lib.id) >= 0
-          var req = effectiveRequired(lib, global)
-          var effective = levels[Math.max(0,levels.indexOf(global.level),levels.indexOf(lib.level),levels.indexOf((catalog.hostLevels || {})[lib.id]))]
-          var dimensions = normalizeTags((global.dimensions || []).concat(lib.dimensions || []))
-          var seeds = normalizeTags((global.seeds || []).concat(lib.seeds || []))
-          return h('article', { className: 'la-rule-card', key: lib.id },
-            h('div', { className: 'la-rule-head' },
-              h('div', { className: 'la-rule-title-wrap' },
-                h('span', { className: 'la-lib-avatar la-tone-' + tone }, h(Icon, { name: LIBRARY_ICONS[lib.id] || 'folder', size: 18 })),
-                h('div', { className: 'la-rule-heading' },
-                  h('h3', { className: 'la-rule-title' }, libLabel(lib)),
-                  h('p', { className: 'la-rule-id' }, h('code', { className: 'la-mono' }, lib.id), h(Badge, { tone: builtin ? 'neutral' : 'brand', small: true }, builtin ? t('rules.builtinBadge') : t('rules.customBadge'))))),
-              h(Button, { size: 'sm', icon: 'edit', onClick: function () { props.onEdit(lib) } }, t('rules.edit'))),
-            h('div', { className: 'la-rule-body' },
-              h('p', { className: 'la-rule-instructions' + (lib.instructions ? '' : ' la-muted') }, lib.instructions || t('rules.instructionsEmpty')),
-              dimensions.length ? h('p',{className:'la-form-help'},joinList(dimensions)) : null,
-              seeds.length ? h('p',{className:'la-form-help'},joinList(seeds)) : null,
-              h(Button,{size:'sm',onClick:function(){props.onGrant(lib)}},t('access.open')+' · '+levelText((catalog.hostLevels||{})[lib.id])),
-              h('div', { className: 'la-rule-row la-rule-row-split' },
-                h('div', null, h('span', { className: 'la-rule-label' }, t('rules.effective'), ' · ', t('rules.required')), h('div', { className: 'la-rule-value' }, h(RequiredList, { required: req }))),
-                h('div', null, h('span', { className: 'la-rule-label' }, t('rules.effective'), ' · ', t('rules.permissions')), h('div', { className: 'la-rule-value' }, levelText(effective))))))
-        }))
-      )
     }
 
     function VocabularyTab(props) {
@@ -2020,8 +1785,8 @@
       var editMeta = editRow ? editRow.meta : null
       var [form, setForm] = useState(function () {
         if (isEdit) return initialEditForm(editMeta || {})
-        // A quick note starts as an idea, never as an experience draft.
-        var defaultLib = libs.filter(function (l) { return l.id === 'ideas' })[0] || libs[0]
+        // Collect into the selected library, falling back to Ideas.
+        var defaultLib = (props.defaultLibrary && libs.filter(function (l) { return l.id === props.defaultLibrary })[0]) || libs.filter(function (l) { return l.id === 'ideas' })[0] || libs[0]
         return initialCreateForm(defaultLib ? defaultLib.id : '')
       })
       var [error, setError] = useState(null)
@@ -2033,15 +1798,12 @@
       }, [refAvailable])
 
       var selectedLib = libs.filter(function (l) { return l.id === form.library })[0] || null
-      var globalCfg = catalog.global || { required: [] }
-      var effReq = selectedLib ? effectiveRequired(selectedLib, globalCfg) : normalizeRequired(globalCfg.required)
-      var reqText = effReq.length ? t('create.ruleHint.required', { fields: joinList(effReq.map(function (f) { return t('field.' + f) })) }) : t('create.ruleHint.none')
       var formId = isEdit ? 'la-edit-form' : 'la-create-form'
       function set(key, val) { setForm(function (prev) { var next = Object.assign({}, prev); next[key] = val; return next }) }
 
       function chooseMode(mode) {
         if (mode === 'reference' && !refAvailable) return
-        setForm(function (prev) { return Object.assign({}, prev, { mode: mode, evidence: mode === 'file' ? prev.evidence : false, refRoot: mode === 'reference' && !prev.refRoot && bindingKeys.length ? bindingKeys[0] : prev.refRoot }) })
+        setForm(function (prev) { return Object.assign({}, prev, { mode: mode, entry: mode === 'reference' ? prev.entry : '', evidence: mode === 'file' ? prev.evidence : false, refRoot: mode === 'reference' && !prev.refRoot && bindingKeys.length ? bindingKeys[0] : prev.refRoot }) })
       }
       function chooseLibrary(id) {
         setForm(function (prev) { return Object.assign({}, prev, { library: id, evidence: id === 'experience' ? prev.evidence : false }) })
@@ -2105,8 +1867,7 @@
           { id: 'file', icon: 'fileText' },
           refAvailable ? { id: 'reference', icon: 'link' } : null
         ].filter(Boolean)
-        var activeExperienceIssue = selectedLib && selectedLib.id === 'experience' && form.lifecycle === 'active' && !(form.mode === 'file' && form.evidence && trimStr(form.sourceFile))
-        var showEntry = form.mode !== 'file'
+        var showEntry = form.mode === 'reference'
         body = h('form', { id: formId, className: 'la-form', onSubmit: function (e) { e.preventDefault(); submit() }, noValidate: true },
           error ? h(Notice, { tone: 'error' }, error) : null,
           h('div', { className: 'la-form-section' },
@@ -2125,8 +1886,7 @@
                   }))),
               h(Field, { id: 'la-c-category', label: t('create.field.category'), htmlFor: 'la-c-category', optional: true, hint: t('create.field.categoryHint') },
                 h('input', { id: 'la-c-category', className: 'la-input la-mono', type: 'text', value: form.category, placeholder: t('create.field.categoryPlaceholder'), onChange: function (e) { set('category', e.target.value) }, autoComplete: 'off', spellCheck: 'false' })),
-              h(Field, { id: 'la-c-entry', label: t('create.field.entry') }, showEntry ? h('input', { id: 'la-c-entry', className: 'la-input la-mono', type: 'text', value: form.entry, placeholder: t('create.field.entryPlaceholder'), onChange: function (e) { set('entry', e.target.value) }, autoComplete: 'off', spellCheck: 'false' }) : h('p', { className: 'la-static-hint' }, t('create.mode.file.desc')), showEntry ? null : undefined),
-              h('div', { className: 'la-span-2' }, h('p', { className: 'la-form-rule-hint' }, h(Icon, { name: 'shield', size: 14 }), h('span', null, reqText))))),
+              showEntry ? h(Field, { id: 'la-c-entry', label: t('create.field.entry'), htmlFor: 'la-c-entry' }, h('input', { id: 'la-c-entry', className: 'la-input la-mono', type: 'text', value: form.entry, placeholder: t('create.field.entryPlaceholder'), onChange: function (e) { set('entry', e.target.value) }, autoComplete: 'off', spellCheck: 'false' })) : null)),
           h('div', { className: 'la-form-section' },
             h('h3', { className: 'la-form-title' }, t('create.section.storage')),
             h('div', { className: 'la-mode-grid', role: 'radiogroup', 'aria-label': t('create.section.storage') }, modeCards.map(function (m) {
@@ -2135,7 +1895,6 @@
                 h('span', { className: 'la-mode-icon' }, h(Icon, { name: m.icon, size: 19 })),
                 h('span', { className: 'la-mode-text' }, h('span', { className: 'la-mode-title' }, t('create.mode.' + m.id)), h('span', { className: 'la-mode-desc' }, t('create.mode.' + m.id + '.desc'))))
             })),
-            !refAvailable ? h('p', { className: 'la-form-note' }, h(Icon, { name: 'info', size: 14 }), h('span', null, t('create.mode.referenceUnavailable'))) : null,
             form.mode === 'file' ? h('div', { className: 'la-form-grid la-form-inset' },
               h(Field, { id: 'la-c-source-file', label: t('create.field.sourceFile'), htmlFor: 'la-c-source-file', requiredMark: true, hint: t('create.field.sourceFileHint') },
                 h('input', { id: 'la-c-source-file', className: 'la-input la-mono', type: 'text', value: form.sourceFile, placeholder: t('create.field.sourceFilePlaceholder'), onChange: function (e) { set('sourceFile', e.target.value) }, autoComplete: 'off', spellCheck: 'false' })),
@@ -2156,8 +1915,7 @@
               h(Field, { id: 'la-c-summary', label: t('create.field.summary'), htmlFor: 'la-c-summary' }, h('textarea', { id: 'la-c-summary', className: 'la-textarea', rows: 3, value: form.summary, placeholder: t('create.field.summaryPlaceholder'), onChange: function (e) { set('summary', e.target.value) } })),
               h(Field, { id: 'la-c-status', label: t('create.field.status'), htmlFor: 'la-c-status', optional: true }, h('input', { id: 'la-c-status', className: 'la-input', type: 'text', value: form.status, placeholder: t('create.field.statusPlaceholder'), onChange: function (e) { set('status', e.target.value) }, autoComplete: 'off' })),
               h(Field, { id: 'la-c-source', label: t('create.field.source'), htmlFor: 'la-c-source', optional: true }, h('input', { id: 'la-c-source', className: 'la-input', type: 'text', value: form.source, placeholder: t('create.field.sourcePlaceholder'), onChange: function (e) { set('source', e.target.value) }, autoComplete: 'off' })),
-              h(Field, { id: 'la-c-notes', label: t('create.field.notes'), htmlFor: 'la-c-notes', optional: true }, h('textarea', { id: 'la-c-notes', className: 'la-textarea', rows: 4, value: form.notes, placeholder: t('create.field.notesPlaceholder'), onChange: function (e) { set('notes', e.target.value) } })),
-              activeExperienceIssue ? h('div', { className: 'la-span-2' }, h(Notice, { tone: 'info' }, t('create.activeExperienceNeedsEvidence'))) : null)),
+              h(Field, { id: 'la-c-notes', label: t('create.field.notes'), htmlFor: 'la-c-notes', optional: true }, h('textarea', { id: 'la-c-notes', className: 'la-textarea', rows: 4, value: form.notes, placeholder: t('create.field.notesPlaceholder'), onChange: function (e) { set('notes', e.target.value) } })))),
           h('div', { className: 'la-form-section' },
             h('h3', { className: 'la-form-title' }, t('create.section.advanced')),
             h(Field, { id: 'la-c-custom', label: t('create.field.custom'), htmlFor: 'la-c-custom', optional: true },
@@ -2172,111 +1930,50 @@
       return h(Modal, { title: t(isEdit ? 'create.title.update' : 'create.title.create'), subtitle: t(isEdit ? 'create.subtitle.update' : 'create.subtitle.create'), size: 'lg', onClose: busy ? undefined : props.onClose, busy: busy, footer: footer, closeLabel: t('app.close'), alert: error || null }, body)
     }
 
-    function RuleEditor(props) {
-      var isNew = props.kind === 'add'
-      var isGlobal = props.kind === 'global'
-      var base = isGlobal ? (props.catalog.global || {}) : (props.lib || {})
-      var hostLevel=(props.catalog.hostLevels||{})[base.id]||'none'
-      var [host,setHost]=useState(hostLevel)
-      var [form, setForm] = useState(function () {
-        return {
-          id: isNew ? '' : (base.id || ''),
-          name: base.name || '',
-          instructions: base.instructions || '',
-          required: normalizeRequired(base.required),
-          level:base.level||'propose',tagPolicy:base.tagPolicy||{allowCandidateTags:false},dedup:base.dedup||{enabled:false},
-          dimensions:(base.dimensions||[]).join(', '),seeds:(base.seeds||[]).join(', '),
-          permissions: isGlobal ? normalizePermissions(base.permissions) : (isNew ? { search: true, read: true, plan: true } : normalizePermissions(base.permissions))
-        }
-      })
+    function LibraryEditor(props) {
+      var isRename = props.kind === 'rename'
+      var lib = props.lib || {}
+      var [name, setName] = useState(isRename ? libLabel(lib) : '')
       var [error, setError] = useState(null)
       var [busy, setBusy] = useState(false)
       var aliveRef = useRef(true)
       useEffect(function () { aliveRef.current = true; return function () { aliveRef.current = false } }, [])
-      function set(key, val) { setForm(function (prev) { var next = Object.assign({}, prev); next[key] = val; return next }) }
-      function toggleRequired(field, checked) {
-        setForm(function (prev) {
-          var next = normalizeRequired(prev.required).filter(function (f) { return f !== field })
-          if (checked) next.push(field)
-          return Object.assign({}, prev, { required: normalizeRequired(next) })
-        })
-      }
-      async function changeHost(){
-        setBusy(true);setError(null)
-        try{await dispatch('authorize',{id:base.id,level:host,previous:hostLevel,configVersion:props.catalog.configVersion});props.onSaved('host')}
-        catch(err){setError(formatError(err));setBusy(false)}
-      }
-      if(props.kind==='host')return h(Modal,{title:t('access.open'),subtitle:libLabel(base),onClose:busy?undefined:props.onClose,busy:busy,alert:error,
-        footer:h(Button,{variant:'primary',busy:busy,disabled:host===hostLevel,onClick:changeHost},t('access.save'))},
-        error?h(Notice,{tone:'error'},error):null,levelSelect(t('access.host'),host,setHost),
-        h('p',{className:'la-form-help'},t('rules.effectiveNote')),h(Notice,{tone:'warn'},t('rules.invalidatedNote')))
-      var formId = 'la-rule-form'
+      var pending = props.catalog && Array.isArray(props.catalog.pending) ? props.catalog.pending.length : 0
+      var formId = 'la-library-form'
+
       async function submit() {
         if (busy) return
         setError(null)
-        var libs = catalogLibraries(props.catalog)
-        if (!isGlobal) {
-          var id = trimStr(form.id)
-          if (!isSlug(id)) { setError(t('rules.libraryIdInvalid')); return }
-          if (isNew && libs.some(function (l) { return l.id === id })) { setError(t('rules.libraryIdExists')); return }
-          if (!trimStr(form.name)) { setError(t('rules.libraryNameRequired')); return }
-        }
-        var payload = isGlobal ? buildGlobalPayload(form, props.catalog.configVersion) : buildLibraryPayload(Object.assign({}, form, { id: trimStr(form.id) }), props.catalog.configVersion)
-        var rule=payload.global||payload.library
-        rule.level=form.level;delete rule.permissions
-        rule.tagPolicy=form.tagPolicy;rule.dedup=form.dedup
-        ;['dimensions','seeds'].forEach(function(k){rule[k]=normalizeTags(form[k].split(/[,，、]/))})
+        var trimmed = trimStr(name)
+        if (!trimmed) { setError(t('library.nameRequired')); return }
         setBusy(true)
         try {
-          await dispatch('configure', payload)
+          var input = buildLibraryPayload(isRename ? { id: lib.id, name: trimmed } : { name: trimmed }, props.catalog && props.catalog.configVersion)
+          var res = await dispatch('configure', input)
           if (!aliveRef.current) return
           setBusy(false)
-          props.onSaved(isGlobal ? 'global' : (isNew ? 'add' : 'edit'))
+          props.onSaved(props.kind, isRename ? lib.id : (res && res.id) || '', trimmed)
         } catch (err) {
           if (!aliveRef.current) return
-          setBusy(false); setError(formatError(err))
+          setBusy(false)
+          setError(formatError(err))
         }
       }
+
       var body = h('form', { id: formId, className: 'la-form', onSubmit: function (e) { e.preventDefault(); submit() }, noValidate: true },
         error ? h(Notice, { tone: 'error' }, error) : null,
-        !isGlobal ? h('div', { className: 'la-form-section' },
+        h('div', { className: 'la-form-section' },
+          pending ? h(Notice, { tone: 'warn' }, t('library.invalidatesPending', { n: pending })) : null,
           h('div', { className: 'la-form-grid' },
-            h(Field, { id: 'la-r-id', label: t('rules.libraryId'), htmlFor: 'la-r-id', requiredMark: isNew, hint: isNew ? t('rules.libraryIdHint') : undefined },
-              h('input', { id: 'la-r-id', className: 'la-input la-mono', type: 'text', value: form.id, readOnly: !isNew, disabled: !isNew, placeholder: t('rules.libraryIdPlaceholder'), onChange: function (e) { set('id', e.target.value) }, autoComplete: 'off', spellCheck: 'false', 'data-autofocus': isNew ? 'true' : undefined })),
-            h(Field, { id: 'la-r-name', label: t('rules.libraryName'), htmlFor: 'la-r-name', requiredMark: true },
-              h('input', { id: 'la-r-name', className: 'la-input', type: 'text', value: form.name, placeholder: t('rules.libraryNamePlaceholder'), onChange: function (e) { set('name', e.target.value) }, autoComplete: 'off', 'data-autofocus': isNew ? undefined : 'true' })))) : null,
-        h('div', { className: 'la-form-section' },
-          isGlobal ? null : h('h3', { className: 'la-form-title' }, t('rules.instructions')),
-          base.id==='insights'&&props.catalog.recommendedInsights&&form.instructions!==props.catalog.recommendedInsights?h('details',null,h('summary',null,t('access.compare')),h('p',null,props.catalog.recommendedInsights),h(Button,{size:'sm',onClick:function(){set('instructions',props.catalog.recommendedInsights)}},t('access.adopt'))):null,
-          h(Field, { id: 'la-r-instructions', label: isGlobal ? t('rules.instructions') : undefined, htmlFor: 'la-r-instructions', hint: t('rules.instructionsHint') },
-            h('textarea', { id: 'la-r-instructions', className: 'la-textarea', rows: isGlobal ? 3 : 5, value: form.instructions, placeholder: t('rules.instructionsPlaceholder'), onChange: function (e) { set('instructions', e.target.value) } }))),
-        h('div', { className: 'la-form-section' },
-          h('h3', { className: 'la-form-title' }, t('rules.required')),
-          h('p', { className: 'la-form-help' }, t('rules.requiredHint')),
-          h('div', { className: 'la-check-grid' }, REQUIRED_FIELDS.map(function (f) {
-            var on = form.required.indexOf(f) >= 0
-            return h('label', { key: f, className: 'la-check la-check-card' + (on ? ' la-check-on' : '') },
-              h('input', { type: 'checkbox', className: 'la-checkbox', checked: on, onChange: function (e) { toggleRequired(f, e.target.checked) } }),
-              h('span', null, t('field.' + f)))
-          }))),
-        h('div', { className: 'la-form-section' },
-          h('h3', { className: 'la-form-title' }, t('rules.permissions')),
-          h('p',{className:'la-form-help'},t('access.safe')),
-          levelSelect(t('access.rule'),form.level,function(k){set('level',k)}),
-          h('p',{className:'la-form-help'},t('rules.effectiveNote')),
-          ['dimensions','seeds'].map(function(k){return h('label',{key:k},t('access.'+k),h('input',{className:'la-input',value:form[k],onChange:function(e){set(k,e.target.value)}}))}),
-          h('div',{className:'la-form-section'},
-            isGlobal&&h('label',null,t('access.vocab'),h('select',{className:'la-select',value:form.tagPolicy.visibility,onChange:function(e){set('tagPolicy',Object.assign({},form.tagPolicy,{visibility:e.target.value}))}},h('option',{value:'shared_vocabulary_isolated_stats'},t('access.shared')),h('option',{value:'strict_per_library'},t('access.strict')))),
-            h(Switch,{id:'la-candidates',label:t('access.candidates'),checked:form.tagPolicy.allowCandidateTags,onChange:function(v){set('tagPolicy',Object.assign({},form.tagPolicy,{allowCandidateTags:v}))}}),
-            h(Switch,{id:'la-dedup',label:t('access.dedup'),checked:form.dedup.enabled,onChange:function(v){set('dedup',{enabled:v})}}))),
-        h('p', { className: 'la-form-note' }, h(Icon, { name: 'info', size: 14 }), h('span', null, isGlobal ? t('rules.globalDesc') : t(isNew ? 'rules.addDesc' : 'rules.editDesc'))))
-      var title = isGlobal ? t('rules.editGlobalTitle') : (isNew ? t('rules.addTitle') : t('rules.editLibraryTitle'))
-      var subtitle = isGlobal ? t('rules.globalDesc') : (isNew ? t('rules.addDesc') : t('rules.editDesc'))
-      return h(Modal, { title: title, subtitle: subtitle, size: 'md', onClose: busy ? undefined : props.onClose, busy: busy, alert: error || null, footer: h(React.Fragment, null,
+            h(Field, { id: 'la-library-name', label: t('library.name'), htmlFor: 'la-library-name', requiredMark: true },
+              h('input', { id: 'la-library-name', className: 'la-input', type: 'text', value: name, placeholder: t('library.namePlaceholder'), onChange: function (e) { setName(e.target.value); if (error) setError(null) }, autoComplete: 'off' })))))
+      var footer = h(React.Fragment, null,
         h(Button, { variant: 'ghost', disabled: busy, onClick: props.onClose }, t('proposal.later')),
         h('span', { className: 'la-flex-spacer' }),
-        h(Button, { variant: 'primary', icon: 'check', type: 'submit', form: formId, busy: busy, disabled: busy }, busy ? t(isNew ? 'rules.addWorking' : 'rules.saveWorking') : t(isNew ? 'rules.addSubmit' : 'rules.save'))) }, body)
+        h(Button, { variant: 'primary', icon: 'check', type: 'submit', form: formId, busy: busy, disabled: busy }, busy ? t('library.working') : t(isRename ? 'library.renameSubmit' : 'library.addSubmit')))
+      return h(Modal, { title: t(isRename ? 'library.renameTitle' : 'library.addTitle'), subtitle: t(isRename ? 'library.renameDesc' : 'library.addDesc'), onClose: busy ? undefined : props.onClose, busy: busy, footer: footer, closeLabel: t('app.close'), alert: error || null }, body)
     }
+
     function App(props) {
       React.useSyncExternalStore(localeStore.subscribe, localeStore.getSnapshot)
       var [boot, setBoot] = useState({ status: 'loading', error: null })
@@ -2285,7 +1982,8 @@
       var [refreshKey, setRefreshKey] = useState(0)
       var [proposal, setProposal] = useState(null)
       var [createState, setCreateState] = useState(null)
-      var [ruleState, setRuleState] = useState(null)
+      var [libraryState, setLibraryState] = useState(null)
+      var [focusLibrary, setFocusLibrary] = useState('')
       var [detailId, setDetailId] = useState(null)
       var [toast, setToast] = useState(null)
       var [refreshing, setRefreshing] = useState(false)
@@ -2350,6 +2048,12 @@
         pushToast('info', t('proposal.rejected'))
         reload()
       }
+      async function handleLibrarySaved(kind, id, name) {
+        setLibraryState(null)
+        pushToast('success', t(kind === 'rename' ? 'library.savedRename' : 'library.savedAdd', { name: name }))
+        await reload()
+        if (aliveRef.current && kind === 'add' && id) setFocusLibrary(id)
+      }
       async function submitSetup(e) {
         if (e && e.preventDefault) e.preventDefault()
         if (setupBusy || setupDone) return
@@ -2413,19 +2117,22 @@
       var tabDefs = [
         { id: 'assets', icon: 'folder', label: t('tab.assets') },
         { id: 'proposals', icon: 'inbox', label: t('tab.proposals'), count: pending.length, tone: pending.length ? 'amber' : null },
-        { id: 'rules', icon: 'shield', label: t('tab.rules') },
         { id: 'tags', icon: 'tag', label:t('tab.tags') },
         { id: 'health', icon: 'activity', label: t('tab.health'), count: issues.length, tone: issues.length ? 'error' : null }
       ]
       var panel = null
       if (tab === 'assets') {
-        panel = h(AssetsTab, { catalog: catalog, refreshKey: refreshKey, onOpen: function (id) { setDetailId(id) }, onCollect: function () { setCreateState({ mode: 'create' }) } })
+        panel = h(AssetsTab, {
+          catalog: catalog, refreshKey: refreshKey, focusLibrary: focusLibrary, onLibraryChange: setFocusLibrary,
+          onOpen: function (id) { setDetailId(id) },
+          onCollect: function () { setCreateState({ mode: 'create', library: focusLibrary }) },
+          onAddLibrary: function () { setLibraryState({ kind: 'add' }) },
+          onRenameLibrary: function (lib) { setLibraryState({ kind: 'rename', lib: lib }) },
+        })
       } else if (tab === 'proposals') {
         panel = h(ProposalsTab, { catalog: catalog, refreshBusy: refreshing, onRefresh: reload, onOpen: function (p) { setProposal(p) } })
       } else if (tab === 'tags') {
         panel = h(VocabularyTab,{catalog:catalog,refreshKey:refreshKey,onRefresh:reload,onToast:pushToast})
-      } else if (tab === 'rules') {
-        panel = h(RulesTab, { catalog: catalog, onGrant:function(lib){setRuleState({kind:'host',lib:lib})}, onEdit: function (lib) { setRuleState({ kind: lib ? 'edit' : 'global', lib: lib }) }, onAdd: function () { setRuleState({ kind: 'add', lib: null }) } })
       } else {
         panel = h(HealthTab, { catalog: catalog, onRefresh: reload, onToast: pushToast })
       }
@@ -2439,7 +2146,7 @@
             h('p', { className: 'la-subtitle' }, t('app.subtitle'))),
           h('div', { className: 'la-hero-actions' },
             h(Button, { variant: 'secondary', icon: 'refresh', busy: refreshing, onClick: function () { reload() }, title: t('header.refreshTitle') }, t('app.refresh')),
-            h(Button, { variant: 'primary', icon: 'plus', onClick: function () { setCreateState({ mode: 'create' }) } }, t('header.collect')))),
+            h(Button, { variant: 'primary', icon: 'plus', onClick: function () { setCreateState({ mode: 'create', library: focusLibrary }) } }, t('header.collect')))),
         h('div', { className: 'la-stats' },
           h('div', { className: 'la-stat' },
             h('span', { className: 'la-stat-icon la-tone-violet' }, h(Icon, { name: 'folder', size: 19 })),
@@ -2468,8 +2175,8 @@
         h('div', { className: 'la-panel-shell' }, panel),
         detailId ? h(DetailModal, { assetId: detailId, catalog: catalog, onClose: function () { setDetailId(null) }, onEdit: function (row) { setDetailId(null); setCreateState({ mode: 'edit', row: row }) }, onProposal: openProposalFromDetail, onToast: pushToast }) : null,
         proposal ? h(ProposalDialog, { key: proposal.token, catalog:catalog, proposal: proposal, onClose: function () { setProposal(null); reload() }, onCommitted: handleCommitted, onRejected: handleRejected }) : null,
-        createState ? h(CreateModal, { key: createState.mode + (createState.row ? ':' + createState.row.meta.id : ''), mode: createState.mode, row: createState.row, catalog: catalog, onClose: function () { setCreateState(null) }, onProposal: function (res) { setCreateState(null); setProposal(res) } }) : null,
-        ruleState ? h(RuleEditor, { key: ruleState.kind + ':' + (ruleState.lib ? ruleState.lib.id : 'global'), kind: ruleState.kind, lib: ruleState.lib, catalog: catalog, onClose: function () { setRuleState(null) }, onSaved: function (kind) { setRuleState(null); pushToast('success', t(kind==='host'?'access.changed':'rules.saved')); reload() } }) : null,
+        createState ? h(CreateModal, { key: createState.mode + (createState.row ? ':' + createState.row.meta.id : ''), mode: createState.mode, row: createState.row, defaultLibrary: createState.library, catalog: catalog, onClose: function () { setCreateState(null) }, onProposal: function (res) { setCreateState(null); setProposal(res) } }) : null,
+        libraryState ? h(LibraryEditor, { key: libraryState.kind + ':' + (libraryState.lib ? libraryState.lib.id : ''), kind: libraryState.kind, lib: libraryState.lib, catalog: catalog, onClose: function () { setLibraryState(null) }, onSaved: handleLibrarySaved }) : null,
         h(ToastRegion, { toast: toast, onDismiss: function () { setToast(null) } }))
     }
 
@@ -2620,7 +2327,9 @@
 .la-filter-toggle .la-icon:last-child{transition:transform .16s ease;color:var(--la-muted)}
 .la-filter-toggle-open .la-icon:last-child{transform:rotate(180deg)}
 .la-count-dot{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:var(--la-solid);color:var(--la-on-solid);font-size:11px;font-weight:680;line-height:1}
-.la-lib-chips{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}
+.la-lib-bar{display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-top:14px}
+.la-lib-chips{display:flex;flex-wrap:wrap;gap:8px}
+.la-lib-actions{display:flex;gap:6px;flex-wrap:wrap}
 .la-chip{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;border-radius:999px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font:inherit;font-size:12.5px;font-weight:520;cursor:pointer;white-space:nowrap;transition:border-color .16s ease,background-color .16s ease,color .16s ease}
 .la-chip:hover{background:var(--dsw-alias-interactive-bg-hover,var(--dsw-alias-bg-layer-2));color:var(--dsw-alias-label-primary)}
 .la-chip-active,.la-chip-active:hover{background:color-mix(in srgb,var(--dsw-alias-brand-primary) 12%, transparent);border-color:color-mix(in srgb,var(--dsw-alias-brand-primary) 58%, transparent);color:var(--dsw-alias-brand-primary);font-weight:620}
@@ -2756,36 +2465,14 @@
 .la-proposal-go{color:var(--la-muted);flex:none;display:inline-flex}
 .la-proposal-expired{border-style:dashed}
 
-/* rules */
-.la-rules-notes{display:flex;flex-direction:column;gap:6px;margin:12px 0 14px}
-.la-rules-notes p{display:flex;align-items:flex-start;gap:7px;font-size:12.3px;line-height:1.6;color:var(--la-muted);margin:0}
-.la-rules-notes .la-icon{flex:none;margin-top:2px}
+/* tag cards */
 .la-review-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0;overflow-wrap:anywhere}
 .la-review-row .la-v-search{flex:1 1 200px;min-width:0}
 .la-rule-card summary,.la-form-section summary{cursor:pointer;font-weight:500}
 .la-rule-card strong{overflow-wrap:anywhere}
 .la-rule-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;margin-top:12px}
 .la-rule-card{display:flex;flex-direction:column;gap:12px;min-width:0;padding:16px;border-radius:14px;border:1px solid var(--dsw-alias-border-l1,var(--dsw-alias-border-l2));background:var(--dsw-alias-bg-base)}
-.la-rule-global{background:linear-gradient(135deg,color-mix(in srgb,var(--dsw-alias-brand-primary) 6%,var(--dsw-alias-bg-base)),var(--dsw-alias-bg-base) 72%)}
-.la-rule-head{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
-.la-rule-title-wrap{display:flex;align-items:center;gap:10px;min-width:0}
-.la-rule-heading{min-width:0}
-.la-rule-title{font-size:14.5px;font-weight:660;line-height:1.42;color:var(--dsw-alias-label-primary);margin:0;overflow-wrap:anywhere}
-.la-rule-sub{font-size:12px;line-height:1.55;color:var(--la-muted);margin:3px 0 0}
-.la-rule-id{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin:3px 0 0;font-size:12px;color:var(--la-muted);line-height:1.5}
-.la-rule-icon{width:36px;height:36px;border-radius:10px;display:inline-grid;place-items:center;flex:none}
-.la-rule-body{display:flex;flex-direction:column;gap:10px;min-width:0}
 .la-rule-instructions{font-size:13px;line-height:1.68;color:var(--dsw-alias-label-secondary);margin:0;white-space:pre-wrap;overflow-wrap:anywhere}
-.la-rule-row{display:flex;flex-direction:column;gap:5px;min-width:0}
-.la-rule-row-split{flex-direction:row;flex-wrap:wrap;gap:12px 18px}
-.la-rule-row-split>div{flex:1 1 140px;min-width:0}
-.la-rule-label{display:block;font-size:11.5px;font-weight:600;letter-spacing:.02em;color:var(--la-muted);margin-bottom:5px;line-height:1.45}
-.la-rule-value{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
-.la-req-tags{display:inline-flex;flex-wrap:wrap;gap:5px}
-.la-perm-pills{display:flex;flex-wrap:wrap;gap:5px}
-.la-perm-pill{display:inline-flex;align-items:center;gap:3px;font-size:11.5px;font-weight:600;padding:2px 8px;border-radius:999px;line-height:1.5;white-space:nowrap}
-.la-perm-on{background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 13%, transparent);color:var(--la-success-text)}
-.la-perm-off{background:var(--dsw-alias-bg-layer-2);color:var(--la-muted)}
 
 /* health */
 .la-health-hero{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;padding:18px 20px;border-radius:14px;border:1px solid var(--dsw-alias-border-l1,var(--dsw-alias-border-l2));margin-top:4px;background:color-mix(in srgb,var(--dsw-alias-state-success-primary) 6%,var(--dsw-alias-bg-base))}
@@ -2829,8 +2516,6 @@
 .la-form-cols{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .la-form-inset{margin-top:12px;padding:12px;border-radius:12px;border:1px solid var(--dsw-alias-border-l1,var(--dsw-alias-border-l2));background:color-mix(in srgb,var(--dsw-alias-bg-layer-2) 55%, transparent)}
 .la-span-2{grid-column:1/-1}
-.la-form-rule-hint{display:flex;align-items:flex-start;gap:6px;font-size:12.3px;line-height:1.6;color:var(--dsw-alias-label-secondary);background:color-mix(in srgb,var(--dsw-alias-bg-layer-2) 60%, transparent);border-radius:10px;padding:8px 10px;margin:0}
-.la-form-rule-hint .la-icon{flex:none;margin-top:2px;color:var(--dsw-alias-brand-primary)}
 .la-form-note{display:flex;align-items:flex-start;gap:7px;font-size:12px;line-height:1.6;color:var(--la-muted);margin:16px 0 0}
 .la-form-note .la-icon{flex:none;margin-top:2px}
 .la-form-help{font-size:12.5px;line-height:1.6;color:var(--la-muted);margin:0 0 10px}

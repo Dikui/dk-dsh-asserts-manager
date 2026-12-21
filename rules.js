@@ -29,7 +29,7 @@ const boundaries = [
 ]
 function library(id,name,instructions,dimensions,seeds,positive,negative) {
   return {id,name,instructions,dimensions:dimensions.split('、'),seeds:seeds.split(' '),examples:{positive,negative},
-    required:fields.slice(0,['tools','ideas','materials'].includes(id)?4:5),level:'propose',permissions:flags(4)}
+    required:[],level:'propose',permissions:flags(4)}
 }
 export const presets = [
   library('experience','经验库','收录已亲手实践并验证的问题排查、踩坑记录、落地解法与项目复盘（需有具体场景、原因或解法）。脱离具体案例的抽象原则与观点归认知库（insights）；可直接运行的软件或独立脚本归工具库（tools）。','技术栈、问题类型、解决方式','踩坑记录 排障 性能优化 工程实践 项目复盘 配置调试','修复构建超时','通用原则'),
@@ -65,7 +65,6 @@ export function upgrade(c={schema_version:1,global:{instructions:'',required:[],
     if (!l) { c.libraries.push(structuredClone(template)); continue }
     if (l.level===undefined) {
       if (!l.instructions.trim()) l.instructions=template.instructions
-      if (!l.required.length) l.required=template.required.slice()
     }
     for(const k of ['examples','dimensions','seeds']) l[k]??=structuredClone(template[k])
   }

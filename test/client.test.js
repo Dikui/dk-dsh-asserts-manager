@@ -291,10 +291,9 @@ const readyCatalog = (extra = {}) => Object.assign({
   configured: true,
   configVersion: 1,
   bindingKeys: [],
-  global: { instructions: '', required: [], permissions: { search: false, read: false, plan: false } },
   libraries: [
-    { id: 'experience', name: '经验库', instructions: '', required: [], permissions: { search: false, read: false, plan: false } },
-    { id: 'ideas', name: '想法库', instructions: '', required: [], permissions: { search: false, read: false, plan: false } },
+    { id: 'experience', name: '经验库' },
+    { id: 'ideas', name: '想法库' },
   ],
   issues: [],
   pending: [],
@@ -398,56 +397,53 @@ test('locales: zh/en dictionaries have identical keys, non-empty strings and int
   void zhKeys; void enKeys
 })
 
-test('ux copy: blocked experience promotion and default ideas hint exist in both languages', () => {
+test('ux copy: rule settings are removed while optional restricted evidence hints remain', () => {
   const helpers = loadClient().plugin.__testing
-  assert.equal(helpers.MESSAGES.zh['detail.experiencePromoteBlocked'], '请新建带日志 ZIP 的记录，核对后归档草稿')
-  assert.match(helpers.MESSAGES.en['detail.experiencePromoteBlocked'], /ZIP/i)
+  const removed = [
+    'tab.rules', 'rules.title', 'rules.save', 'access.host', 'access.open',
+    'detail.promoteHint', 'detail.experiencePromoteBlocked',
+    'create.ruleHint.required', 'create.ruleHint.none', 'create.activeExperienceNeedsEvidence', 'create.missingRequired',
+  ]
+  for (const locale of ['zh', 'en']) for (const key of removed) assert.equal(helpers.MESSAGES[locale][key], undefined, locale + ' ' + key)
+  assert.match(helpers.MESSAGES.zh['create.evidenceNeedsZip'], /\.zip/)
+  assert.match(helpers.MESSAGES.en['create.evidenceNeedsZip'], /ZIP/)
+  assert.ok(helpers.MESSAGES.zh['create.field.evidence'] && helpers.MESSAGES.en['create.field.evidence'])
   assert.ok(helpers.MESSAGES.zh['create.field.tagsPlaceholder'])
   assert.equal(helpers.MESSAGES.zh['field.tagsPlaceholder'], undefined)
-  assert.match(helpers.MESSAGES.zh['setup.agentNote'], /agentLibraries/)
+  assert.doesNotMatch(helpers.MESSAGES.zh['setup.agentNote'], /agentLibraries|规则与权限/)
   assert.match(helpers.MESSAGES.zh['setup.agentNote'], /六个内置库默认可提案/)
   for (const key of ['setup.desc', 'setup.rootPlaceholder', 'setup.rootHint', 'setup.submit', 'setup.retry', 'setup.waiting']) {
     assert.ok(helpers.MESSAGES.zh[key], key)
   }
 })
 
-test('pure helpers: search input, required fields, permissions and API payloads', () => {
+test('pure helpers: search input, library payloads without rule settings, diffs and JSON parsing', () => {
   const h = loadClient().plugin.__testing
   assert.deepEqual(h.buildSearchInput({ q: '  ', library: 'tools', tags: [' a ', 'a', '', 'b'], status: '  ' }, 20, 10), { limit: 10, offset: 20, library: 'tools', tags: ['a', 'b'] })
-  assert.equal(h.isSlug('good-slug-1'), true)
-  assert.equal(h.isSlug('Bad Slug'), false)
-  assert.equal(h.isSlug('-bad'), false)
   for (const bad of ['', '../x', 'a//b', 'a/./b', '/abs', 'a/../b', 'a\\b', 'C:foo', 'a:b']) assert.equal(h.isSafeRelPath(bad), false, bad)
   assert.equal(h.isSafeRelPath('content/note.zip'), true)
-  assert.deepEqual(h.normalizeRequired(['unknown', 'status', 'tags', 'status']), ['tags', 'status'])
-  assert.deepEqual(h.normalizePermissions({ search: 1, plan: true }), { search: true, read: false, plan: true })
-  const lib = { id: 'ideas', required: ['tags', 'status'], permissions: { search: false, read: true, plan: false } }
-  const global = { required: ['summary', 'tags'], permissions: { search: true, read: false, plan: true } }
-  assert.deepEqual(h.effectiveRequired(lib, global), ['tags', 'summary', 'status'])
-  assert.deepEqual(h.effectivePermissions(lib, global), { search: true, read: true, plan: true })
-  assert.deepEqual(h.effectivePermissions(lib, {}), { search: true, read: true, plan: false })
-  assert.deepEqual(h.missingRequiredFields(['tags', 'summary', 'status', 'notes'], { tags: [], summary: 'x', status: ' ', notes: 'ok' }), ['tags', 'status'])
   assert.deepEqual(h.diffMeta({ name: 'a', tags: ['x'], custom: { a: 1 } }, { name: 'b', tags: ['x', 'y'], custom: { a: 1 } }), [
     { key: 'name', before: 'a', after: 'b' },
     { key: 'tags', before: ['x'], after: ['x', 'y'] },
   ])
-  assert.deepEqual(h.buildLibraryPayload({ id: 'ideas', name: ' 想法 ', instructions: ' use ', required: ['tags', 'nope'], permissions: { search: true } }, 3), {
-    configVersion: 3, library: { id: 'ideas', name: '想法', instructions: ' use ', required: ['tags'], permissions: { search: true, read: false, plan: false } },
-  })
-  assert.deepEqual(h.buildGlobalPayload({ instructions: 'g', required: ['status'], permissions: { read: true } }, 4), {
-    configVersion: 4, global: { instructions: 'g', required: ['status'], permissions: { search: false, read: true, plan: false } },
+  const added = h.buildLibraryPayload({ name: ' 研究笔记 ' }, 3)
+  assert.deepEqual(added, { configVersion: 3, library: { name: '研究笔记' } })
+  assert.equal(Object.prototype.hasOwnProperty.call(added.library, 'id'), false, 'new libraries omit id')
+  assert.deepEqual(h.buildLibraryPayload({ id: 'ideas', name: ' 想法 ' }, 4), {
+    configVersion: 4, library: { id: 'ideas', name: '想法' },
   })
   assert.deepEqual(h.parseJsonObject(' {"a":1} '), { ok: true, value: { a: 1 } })
   assert.equal(h.parseJsonObject('[]').ok, false)
   assert.equal(h.parseJsonObject('{bad').ok, false)
 })
 
-test('create validation: evidence, lifecycle and reference storage are enforced before any write', () => {
+test('create validation: no required-field or active-evidence gates; restricted evidence and reference storage stay protected', () => {
   const h = loadClient().plugin.__testing
   const experience = { id: 'experience' }
   const base = { library: 'experience', name: 'My note', mode: 'inspiration', lifecycle: 'inbox', tags: [], summary: '', status: '', source: '', notes: '', customText: '' }
   assert.equal(h.validateCreateForm(base, experience, []), null)
-  assert.equal(h.validateCreateForm(Object.assign({}, base, { lifecycle: 'active' }), experience, []), 'activeExperienceNeedsEvidence')
+  assert.equal(h.validateCreateForm(Object.assign({}, base, { lifecycle: 'active' }), experience, []), null, 'active experience drafts no longer require evidence')
+  assert.equal(h.validateCreateForm(Object.assign({}, base, { lifecycle: 'active', mode: 'file', evidence: true }), experience, []), 'sourceFileRequired')
   assert.equal(h.validateCreateForm(Object.assign({}, base, { lifecycle: 'active', mode: 'file', evidence: true }), experience, []), 'sourceFileRequired')
   assert.equal(h.validateCreateForm(Object.assign({}, base, { lifecycle: 'active', mode: 'file', evidence: true, sourceFile: 'notes.zip' }), experience, []), null)
   assert.equal(h.validateCreateForm(Object.assign({}, base, { evidence: true, mode: 'file', sourceFile: 'notes.txt' }), experience, []), 'evidenceNeedsZip')
@@ -459,6 +455,10 @@ test('create validation: evidence, lifecycle and reference storage are enforced 
   assert.equal(h.validateCreateForm(Object.assign({}, base, { mode: 'reference', refRoot: 'root-a', refPath: '../escape' }), experience, ['root-a']), 'refPathInvalid')
   assert.equal(h.validateCreateForm(Object.assign({}, base, { tags: [], customText: '[1]' }), experience, []), 'customInvalid')
 
+  const activeNoEvidence = h.buildCreateInput(Object.assign({}, base, { lifecycle: 'active', name: '  My note ', tags: [' a ', 'a'] }), experience, [])
+  assert.equal(activeNoEvidence.patch.lifecycle, 'active')
+  assert.equal(activeNoEvidence.patch.evidence, undefined)
+  assert.equal(activeNoEvidence.evidence, undefined)
   assert.deepEqual(h.buildCreateInput(Object.assign({}, base, { name: '  My note ', tags: [' a ', 'a'], summary: ' s ', status: ' draft ', source: 'me', notes: ' n ', customText: '{"k":1}' }), experience, []), {
     op: 'create',
     patch: { library: 'experience', name: 'My note', lifecycle: 'inbox', tags: ['a'], summary: 's', status: 'draft', source: 'me', notes: 'n', storage: { mode: 'managed' }, custom: { k: 1 } },
@@ -469,6 +469,7 @@ test('create validation: evidence, lifecycle and reference storage are enforced 
   assert.deepEqual(evidenceInput.sourceFile, 'logs.zip')
   assert.equal(evidenceInput.evidence, true)
   assert.equal(evidenceInput.patch.entry, undefined)
+  assert.throws(() => h.buildCreateInput(Object.assign({}, base, { mode: 'file', sourceFile: 'logs.txt', evidence: true }), experience, []), (err) => err.validation === 'evidenceNeedsZip')
 })
 
 test('update builder emits only changed fields and honors name/custom/JSON errors', () => {
@@ -548,7 +549,7 @@ test('setup: collect root, submit host action, show reload notice, then retry in
     const rt = mount(host)
     await settle(rt)
     assert.match(textOf(rt.node), /连接你的资产根目录/)
-    assert.match(textOf(rt.node), /agentLibraries/)
+    assert.doesNotMatch(textOf(rt.node), /agentLibraries|规则与权限/)
     assert.match(textOf(rt.node), /六个内置库默认可提案/)
     assert.equal(mock.calls[0].body.action, 'catalog')
 
@@ -669,11 +670,11 @@ test('proposal edits preview on the bridge and submit all decisions in one confi
   assert.deepEqual(mock.calls.filter(c=>c.body.action==='commit').map(c=>c.body.input),[{token:'draft',review:{updateId:'old',decisions:[{name:'新词',action:'alias_of',target:'知识管理'}]}}])
 })
 
-test('navigation: native buttons switch five labelled regions without ARIA tab roles', async t => {
+test('navigation: native buttons switch four labelled regions without ARIA tab roles', async t => {
   const { mock, rt } = await bootReady(({ action }) => ({ ok: true, result: action === 'catalog' ? readyCatalog()
     : action === 'tags' ? { tags: [], total: 0, tagVersion: 'v1' } : { items: [], total: 0 } }), makeHost())
   t.after(() => { rt.dispose(); mock.restore() })
-  for (const id of ['assets', 'rules', 'tags', 'rules', 'tags', 'proposals', 'health', 'assets']) {
+  for (const id of ['assets', 'tags', 'proposals', 'health', 'assets']) {
     const button = findHost(rt.node, n => n.props.id === 'la-tab-' + id)
     button.props.onClick()
     await settle(rt)
@@ -681,7 +682,7 @@ test('navigation: native buttons switch five labelled regions without ARIA tab r
     const nav = findHost(rt.node, n => n.type === 'nav' && n.props['aria-label'] === '资产中心导航')
     assert.ok(nav)
     const buttons = findAll(nav, n => n.kind === 'host' && n.type === 'button')
-    assert.equal(buttons.length, 5)
+    assert.equal(buttons.length, 4)
     for (const { props } of buttons) {
       assert.equal(props.type, 'button')
       assert.equal(props.role, undefined)
@@ -714,18 +715,101 @@ test('vocabulary management searches aliases and previews deletion with referenc
   assert.equal(mock.calls.some(c=>c.body.action==='manageTags'),false)
 })
 
-test('rules panel: host limits are saved separately and do not submit rule changes',async t=>{
-  const {mock,rt}=await bootReady(({action})=>({ok:true,result:action==='catalog'?readyCatalog({hostLevels:{ideas:'none',experience:'read'}}):{items:[],total:0}}),makeHost())
-  t.after(()=>{rt.dispose();mock.restore()})
-  findHost(rt.node,n=>n.props.id==='la-tab-rules').props.onClick();rt.flush()
-  findButton(rt.node,'主机授权 · 3').props.onClick();rt.flush()
-  const select=findHost(rt.node,n=>n.type==='select');assert.equal(select.props.value,'read');assert.equal(select.children.length,5)
-  select.props.onChange({target:{value:'discover'}});rt.flush();findButton(rt.node,'更新主机授权').props.onClick();await settle(rt)
-  assert.deepEqual(mock.calls.filter(c=>['authorize','configure'].includes(c.body.action)).map(c=>c.body.input),[{id:'experience',level:'discover',previous:'read',configVersion:1}])
-  assert.match(textOf(rt.node),/主机授权已保存/)
+test('libraries: add accepts only a name without an id, auto-selects the new library and defaults collection to it', async t => {
+  let catalog = readyCatalog({ libraries: [...readyCatalog().libraries, { id: 'tools', name: '工具库' }] })
+  const configured = []
+  const { mock, rt } = await bootReady(({ action, input }) => {
+    if (action === 'catalog') return { ok: true, result: catalog }
+    if (action === 'configure') {
+      configured.push(input)
+      catalog = { ...catalog, configVersion: catalog.configVersion + 1, libraries: [...catalog.libraries, { id: 'research', name: input.library.name }] }
+      return { ok: true, result: { ok: true, id: 'research' } }
+    }
+    if (action === 'search') return { ok: true, result: { items: [], total: 0 } }
+    throw new Error('unexpected action ' + action)
+  }, makeHost())
+  t.after(() => { rt.dispose(); mock.restore() })
+
+  assert.equal(findHost(rt.node, n => n.props.id === 'la-tab-rules'), null, 'rules tab is removed')
+  assert.equal(findButton(rt.node, '重命名'), null, 'rename is only offered for a selected library')
+  findButton(rt.node, '新增库').props.onClick()
+  rt.flush()
+  assert.match(textOf(rt.node), /输入名称创建新资产库/)
+  let form = findHost(rt.node, n => n.props.id === 'la-library-form')
+  assert.ok(form, 'add library dialog rendered')
+  let inputs = findAll(form, n => n.kind === 'host' && ['input', 'textarea', 'select'].includes(n.type))
+  assert.equal(inputs.length, 1, 'dialog only exposes the library name field')
+  assert.equal(inputs[0].props.id, 'la-library-name')
+  form.props.onSubmit({ preventDefault() {} })
+  rt.flush()
+  assert.match(textOf(rt.node), /请填写库名称/)
+  assert.equal(configured.length, 0, 'empty names never call configure')
+
+  findHost(rt.node, n => n.props.id === 'la-library-name').props.onChange({ target: { value: ' 研究笔记 ' } })
+  rt.flush()
+  form = findHost(rt.node, n => n.props.id === 'la-library-form')
+  form.props.onSubmit({ preventDefault() {} })
+  await settle(rt)
+  assert.equal(configured.length, 1)
+  assert.deepEqual(configured[0], { configVersion: 1, library: { name: '研究笔记' } })
+  assert.equal(Object.prototype.hasOwnProperty.call(configured[0].library, 'id'), false, 'creating a library never sends an id')
+  assert.equal(findHost(rt.node, n => n.props.id === 'la-library-form'), null, 'dialog closes after save')
+  assert.match(textOf(rt.node), /已新增资产库「研究笔记」/)
+  const activeChip = findAll(rt.node, n => n.kind === 'host' && n.type === 'button' && /\bla-chip-active\b/.test(n.props.className || '')).find(n => textOf(n).includes('研究笔记'))
+  assert.ok(activeChip, 'new library becomes the active library filter')
+  assert.equal(findButton(rt.node, '重命名').props.disabled, false, 'rename enables for the auto-selected library')
+  const collect = findAll(rt.node, n => n.kind === 'host' && n.type === 'button' && textOf(n).trim() === '收集资产')[0]
+  assert.ok(collect, 'collect action available')
+  collect.props.onClick()
+  rt.flush()
+  assert.equal(findHost(rt.node, n => n.props.id === 'la-c-library').props.value, 'research', 'collect defaults to the newly selected library')
 })
 
-test('detail: an experience draft without evidence hides promote and explains how to archive it', async () => {
+test('libraries: rename keeps the id, warns about pending proposals and sends the exact configure payload', async t => {
+  let catalog = readyCatalog({
+    libraries: [...readyCatalog().libraries, { id: 'tools', name: '工具库' }],
+    pending: [{ token: 'p1', op: 'update', rel: 'tools/a.md', before: { name: '旧', tags: [], summary: '', status: '', source: '', notes: '' }, after: { name: '新', tags: [], summary: '', status: '', source: '', notes: '' }, warnings: [], expiresAt: new Date(Date.now() + 600000).toISOString() }],
+  })
+  const { mock, rt } = await bootReady(({ action, input }) => {
+    if (action === 'catalog') return { ok: true, result: catalog }
+    if (action === 'configure') {
+      catalog = { ...catalog, configVersion: catalog.configVersion + 1, pending: [], libraries: catalog.libraries.map(lib => lib.id === input.library.id ? { ...lib, name: input.library.name } : lib) }
+      return { ok: true, result: { ok: true, id: input.library.id } }
+    }
+    if (action === 'search') return { ok: true, result: { items: [], total: 0 } }
+    throw new Error('unexpected action ' + action)
+  }, makeHost())
+  t.after(() => { rt.dispose(); mock.restore() })
+
+  const chip = findAll(rt.node, n => n.kind === 'host' && n.type === 'button' && textOf(n).trim() === '工具库')[0]
+  assert.ok(chip, 'library filter chip rendered')
+  chip.props.onClick()
+  rt.flush()
+  assert.equal(findButton(rt.node, '重命名').props.disabled, false)
+  findButton(rt.node, '重命名').props.onClick()
+  rt.flush()
+  assert.match(textOf(rt.node), /重命名资产库/)
+  assert.match(textOf(rt.node), /保存会清空 1 条待确认提案/)
+  let form = findHost(rt.node, n => n.props.id === 'la-library-form')
+  let fields = findAll(form, n => n.kind === 'host' && ['input', 'textarea', 'select'].includes(n.type))
+  assert.equal(fields.length, 1, 'rename only edits the name')
+  assert.equal(fields[0].props.value, '工具库')
+  fields[0].props.onChange({ target: { value: ' 工作工具 ' } })
+  rt.flush()
+  form = findHost(rt.node, n => n.props.id === 'la-library-form')
+  form.props.onSubmit({ preventDefault() {} })
+  await settle(rt)
+  const calls = mock.calls.filter(c => c.body.action === 'configure')
+  assert.equal(calls.length, 1)
+  assert.deepEqual(calls[0].body, { action: 'configure', input: { configVersion: 1, library: { id: 'tools', name: '工作工具' } } })
+  assert.equal(findHost(rt.node, n => n.props.id === 'la-library-form'), null)
+  assert.match(textOf(rt.node), /已将资产库重命名为「工作工具」/)
+  assert.equal(findHost(rt.node, n => n.type === 'select' && n.props.id === 'la-c-library'), null)
+  const activeChip = findAll(rt.node, n => n.kind === 'host' && n.type === 'button' && /\bla-chip-active\b/.test(n.props.className || ''))[0]
+  assert.ok(activeChip && textOf(activeChip).includes('工作工具'), 'renamed library stays selected')
+})
+
+test('detail: an experience draft without evidence skips content reads, shows no preview text and can still be promoted', async () => {
   const host = makeHost()
   const meta = {
     id: 'exp-draft-1', name: '未验证经验', library: 'experience', lifecycle: 'inbox', evidence: false,
@@ -749,31 +833,13 @@ test('detail: an experience draft without evidence hides promote and explains ho
     card.props.onClick()
     await settle(rt)
     assert.ok(calls.some((c) => c.action === 'read' && c.input.id === 'exp-draft-1'))
-    assert.match(textOf(rt.node), /请新建带日志 ZIP 的记录，核对后归档草稿/)
-    assert.equal(findButton(rt.node, '转为正式资产'), null, 'promote action hidden for unsupported experience draft')
-    const blocked = findAll(rt.node, (n) => n.kind === 'host' && n.props['data-promote-blocked'] === 'true')
-    assert.equal(blocked.length, 1)
-    // Must not try to open restricted content as plain text.
-    assert.equal(calls.some((c) => c.action === 'read' && c.input.content === true), false)
-    rt.dispose()
-  } finally { mock.restore() }
-})
-
-test('rules show Insights as a built-in library without a setup button', async () => {
-  const host = makeHost()
-  const insights = { id: 'insights', name: '认知库', instructions: '团队讨论' }
-  const mock = installFetch(body => {
-    if (body.action === 'catalog') return { ok: true, result: readyCatalog({ libraries: [insights] }) }
-    if (body.action === 'search') return { ok: true, result: { items: [], total: 0 } }
-    throw new Error('unexpected action ' + body.action)
-  })
-  try {
-    const rt = mount(host)
-    await settle(rt)
-    findHost(rt.node, n => n.props.id === 'la-tab-rules').props.onClick()
-    rt.flush()
-    assert.match(textOf(rt.node), /认知库.*内置库.*团队讨论/s)
-    assert.doesNotMatch(textOf(rt.node), /添加认知库/)
+    assert.doesNotMatch(textOf(rt.node), /请新建带日志 ZIP 的记录|规则与权限/)
+    assert.match(textOf(rt.node), /该资产没有可预览的文本内容/)
+    assert.ok(findButton(rt.node, '转为正式资产'), 'promote stays available for an inbox experience draft')
+    assert.equal(findAll(rt.node, (n) => n.kind === 'host' && n.props['data-promote-blocked'] === 'true').length, 0)
+    // Without an entry or evidence there is nothing to load and no content read is issued.
+    assert.equal(calls.filter((c) => c.action === 'read').length, 1)
+    assert.equal(calls.some((c) => c.input && c.input.content === true), false)
     rt.dispose()
   } finally { mock.restore() }
 })
@@ -795,10 +861,36 @@ test('create modal: quick note defaults to the ideas library and confirm is not 
     assert.match(textOf(rt.node), /收集资产/)
     const select = findHost(rt.node, (n) => n.type === 'select' && n.props.id === 'la-c-library')
     assert.ok(select, 'library select rendered')
+    assert.equal(findHost(rt.node, n => n.props.id === 'la-c-entry'), null)
+    assert.doesNotMatch(textOf(rt.node), /bindings/)
     assert.equal(select.props.value, 'ideas', 'quick notes start in ideas, not experience')
     const submit = findButton(rt.node, '生成新建提案')
     assert.ok(submit)
     assert.equal(submit.props['data-autofocus'], undefined, 'create confirm is not autofocused')
     rt.dispose()
   } finally { mock.restore() }
+})
+
+test('create modal: an empty filtered library shows its collect state and collect defaults to it', async t => {
+  const { mock, rt } = await bootReady(({ action }) => {
+    if (action === 'catalog') return { ok: true, result: readyCatalog({ libraries: [...readyCatalog().libraries, { id: 'tools', name: '工具库' }] }) }
+    if (action === 'search') return { ok: true, result: { items: [], total: 0 } }
+    throw new Error('unexpected action ' + action)
+  }, makeHost())
+  t.after(() => { rt.dispose(); mock.restore() })
+  assert.equal(findButton(rt.node, '重命名'), null)
+  const toolsChip = findAll(rt.node, n => n.kind === 'host' && n.type === 'button' && textOf(n).trim() === '工具库')[0]
+  assert.ok(toolsChip, 'specific library filter available')
+  toolsChip.props.onClick()
+  await settle(rt)
+  const active = findAll(rt.node, n => n.kind === 'host' && n.type === 'button' && /\bla-chip-active\b/.test(n.props.className || ''))
+  assert.equal(active.length, 1)
+  assert.match(textOf(active[0]), /工具库/)
+  assert.match(textOf(rt.node), /资产库还是空的/)
+  assert.ok(findButton(rt.node, '重命名'), 'rename is offered for the selected library')
+  const emptyCollect = findAll(rt.node, n => n.kind === 'host' && n.type === 'button' && textOf(n).trim() === '收集资产')
+  assert.equal(emptyCollect.length, 2, 'both the header and the empty library state offer collect')
+  emptyCollect[0].props.onClick()
+  rt.flush()
+  assert.equal(findHost(rt.node, n => n.props.id === 'la-c-library').props.value, 'tools', 'collect defaults to the active library filter')
 })

@@ -6,7 +6,7 @@ import {builtinIds,levels,rank} from './rules.js'
 const ROUTE_PATH = '/local-assets/api/dispatch'
 const REQUEST_HEADER = 'x-local-assets-request'
 const MAX_BODY_BYTES = 2 * 1024 * 1024
-const USER_ACTIONS = new Set(['setup', 'catalog', 'tags', 'manageTags', 'search', 'read', 'plan', 'preview', 'commit', 'reject', 'configure', 'authorize', 'rebuild'])
+const USER_ACTIONS = new Set(['setup', 'catalog', 'tags', 'manageTags', 'search', 'read', 'plan', 'preview', 'commit', 'reject', 'configure', 'rebuild'])
 const SKILL_NAME = 'asset-manager'
 const SKILL_FILE = new URL('./skills/asset-manager.md', import.meta.url)
 
@@ -105,19 +105,6 @@ export function apply(ctx, config = {}) {
   })
 
   async function fromOwner(action, input) {
-    if(action==='authorize') {
-      const entry=ctx.fiber?.entry, editor=ctx.get?.('configEditor')
-      if(!entry||!editor)throw Error('当前配置不支持保存主机授权')
-      const snapshot=await dispatch('catalog',{},'user')
-      if(!snapshot.libraries.some(l=>l.id===input.id)||snapshot.hostLevels[input.id]!==input.previous||snapshot.configVersion!==input.configVersion||!levels.includes(input.level))throw Error('授权已变化，请刷新后重试')
-      await editor.edit(entry,(current,inherited)=>{
-        const old=current?.agentLibraries??inherited?.agentLibraries??builtinIds
-        const grants=Array.isArray(old)?Object.fromEntries(old.map(id=>[id,'propose'])):old
-        if(levels[rank(Object.hasOwn(grants,input.id)?grants[input.id]:0)]!==snapshot.hostLevels[input.id])throw Error('主机授权已变化，请刷新')
-        return {...current,agentLibraries:{...grants,[input.id]:input.level}}
-      })
-      return {ok:true}
-    }
     if (action !== 'setup') return dispatch(action, input, 'user')
     if (settings.root || !validAbsolute(input.root) || Object.keys(input).length !== 1) {
       throw Error('仅允许首次设置本机资产根目录')
@@ -128,7 +115,7 @@ export function apply(ctx, config = {}) {
     await validateRoot(input.root)
     await editor.edit(entry, current => {
       if (current?.root) throw Error('根目录已配置，请重新加载')
-      return {...current, root: input.root, agentLibraries: builtinIds.slice()}
+      return {...current, root: input.root}
     })
     return {ok:true}
   }
@@ -181,7 +168,7 @@ function agentTools(dispatch) {
       name: 'asset_catalog',
       action: 'catalog',
       keys: [],
-      description: '读取当前 Agent 获授权的本地资产库、全局与各库规范（必填字段和权限）。开始检索或提案前先调用；不会返回用户的待确认提案。',
+      description: '读取可用的本地资产库与分类建议。开始检索或提案前先调用；不会返回用户的待确认提案。',
       parameters: {type: 'object', properties: {}, additionalProperties: false},
     },
     {

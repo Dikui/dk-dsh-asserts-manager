@@ -3,7 +3,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {join} from 'node:path'
-import {writeFile} from 'node:fs/promises'
+import {readFile,writeFile} from 'node:fs/promises'
 import {fixture,post} from './host-fixture.js'
 import {Config} from '../host.js'
 import {builtinIds,aliases,levels} from '../rules.js'
@@ -18,11 +18,17 @@ async function start(t,grants=builtinIds){
     if(!body.ok)throw Error(body.error.message)
     return body.result
   }
-  const settings=await owner('catalog')
+  await owner('catalog')
   async function change(input){return owner('manageTags',{tagVersion:(await owner('tags')).tagVersion,...input})}
-  async function config(delta){
-    const {global,configVersion}=await owner('catalog')
-    await owner('configure',{configVersion,global:{...global,...delta}})
+  // Reproduce existing on-disk policies without exposing a policy editor.
+  async function config(delta,editLibraries=()=>{}){
+    const path=join(root,'.system/catalog.json')
+    const legacy=JSON.parse(await readFile(path,'utf8'))
+    Object.assign(legacy.global,delta)
+    editLibraries(legacy.libraries)
+    await writeFile(path,JSON.stringify(legacy))
+    await owner('catalog')
+    return legacy.libraries
   }
   const search=()=>agent('search',{groups:['本地 并发','写锁'],tags:['AI']})
   async function propose(extra={}){
@@ -34,10 +40,9 @@ async function start(t,grants=builtinIds){
     return owner('commit',{token})
   }
   async function clearRules(){
-    await config({level:'none'})
-    for(const lib of settings.libraries)await owner('configure',{configVersion:(await owner('catalog')).configVersion,library:{...lib,level:'none'}})
+    await config({level:'none'},libs=>libs.forEach(l=>{l.level='none'}))
   }
-  return {root,settings,agent,owner,change,config,search,propose,add,clearRules}
+  return {root,agent,owner,change,config,search,propose,add,clearRules}
 }
 const candidates=(...names)=>names.map(name=>({name,reason:'预计多个工程会复用'}))
 
@@ -47,14 +52,18 @@ test('A1: legacy empty rules gain defaults, custom wording and explicit grants s
   const file=join(root,'.system/catalog.json')
   const legacy={schema_version:1,global:{instructions:'团队规则',permissions,required:[]},libraries:builtinIds.map(id=>({id,name:id,permissions,required:id==='market'?['status']:[],instructions:id==='insights'?'原有观点说明':''}))}
   await writeFile(file,JSON.stringify(legacy))
-  const c=await owner('catalog')
+  const {configVersion}=await owner('catalog'), c=await agent('catalog')
   assert.equal(c.global.instructions,'团队规则');assert.equal(c.global.requireUserConfirmation,true);assert.equal(c.global.allowAgentDirectCommit,false)
   assert.equal(c.global.decisionTree.length,4);assert.equal(c.global.boundaries.length,5)
-  assert.ok(c.libraries.every(l=>l.instructions&&l.level==='propose'&&l.permissions.search&&l.permissions.read&&l.dimensions.length===3))
-  assert.equal(c.libraries.at(-1).instructions,'原有观点说明');assert.notEqual(c.recommendedInsights,'原有观点说明')
-  assert.deepEqual(c.libraries.find(l=>l.id==='market').required,['status'])
-  assert.deepEqual(c.libraries.find(l=>l.id==='tools').required,['tags','summary','status','source'])
-  assert.equal((await owner('catalog')).configVersion,c.configVersion)
+  assert.ok(c.libraries.every(l=>l.instructions&&l.level==='propose'&&l.dimensions.length===3))
+  assert.equal(c.libraries.at(-1).instructions,'原有观点说明')
+  assert.ok(c.libraries.every(l=>!('required' in l)))
+  const stored=JSON.parse(await readFile(file,'utf8'))
+  assert.deepEqual(stored.libraries.find(l=>l.id==='market').required,['status'])
+  const {token}=await owner('plan',{op:'create',patch:{library:'market',name:'观察',lifecycle:'active'}})
+  const saved=await owner('commit',{token})
+  assert.equal((await owner('read',saved)).meta.lifecycle,'active')
+  assert.equal((await owner('catalog')).configVersion,configVersion)
   assert.equal((await agent('catalog')).libraries.length,6)
   const normalized=Config['~standard'].validate({agentLibraries:{tools:permissions,market:false,ideas:{read:true},insights:{search:true},experience:{discover:true}}})
   assert.deepEqual(normalized.value.agentLibraries,{tools:'propose',market:'none',ideas:'read',insights:'search',experience:'discover'})
@@ -128,12 +137,14 @@ test('A2: empty host grants do not veto rules; all three none deny access',async
   await assert.rejects(agent('commit',{token}),/确认/)
 })
 
-test('library-only grant, tag suggestions and switches combine with global rules',async t=>{
-  const {agent,owner,config,clearRules,propose}=await start(t,[])
+test('legacy library grants and tag suggestions still combine with global defaults',async t=>{
+  const {agent,config,clearRules,propose}=await start(t,[])
   await clearRules()
   await config({dimensions:['领域','平台'],seeds:['AI','CLI'],tagPolicy:{allowCandidateTags:false},dedup:{enabled:false}})
-  const c=await owner('catalog'),tools=c.libraries.find(l=>l.id==='tools')
-  await owner('configure',{configVersion:c.configVersion,library:{...tools,level:'propose',tagPolicy:{allowCandidateTags:true},dedup:{enabled:true}}})
+  const stored=await config({},libs=>Object.assign(libs.find(l=>l.id==='tools'),{
+    level:'propose',tagPolicy:{allowCandidateTags:true},dedup:{enabled:true}
+  }))
+  const tools=stored.find(l=>l.id==='tools')
   const {libraries}=await agent('catalog');assert.equal(libraries.length,1)
   assert.deepEqual(libraries[0].dimensions,['领域','平台','功能','用途'])
   assert.deepEqual(libraries[0].seeds,['AI','CLI',...tools.seeds.filter(x=>x!=='CLI')])

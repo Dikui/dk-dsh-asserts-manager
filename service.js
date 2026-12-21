@@ -4,7 +4,7 @@ import {constants as fs} from 'node:fs'
 import {lstat,realpath,mkdir,open,readdir} from 'node:fs/promises'
 import {Catalog} from './catalog.js'
 import {load,publishWithTags,atomicConfig,readEntry,serializeRoot,readTags,saveTags} from './store.js'
-import {fields,builtinIds,levels,flags,rank,grant,policy,presets,upgrade} from './rules.js'
+import {fields,builtinIds,levels,flags,rank,grant,policy,upgrade} from './rules.js'
 import {initialize,lookup,canonical,visible,queryTags,normalizePlan,resolveTags,key,manage} from './tags.js'
 
 const actions=['search','read','plan']
@@ -12,18 +12,13 @@ const digest=b=>createHash('sha256').update(b).digest('hex')
 const check=(ok,msg='参数不合法')=>{if(!ok) throw Error(msg)}
 const slug=s=>typeof s==='string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(s) && s.length<=80
 const text=(s,n=4096)=>typeof s==='string' && s.length<=n && !s.includes('\0')
-function rule(r,library=false){
+function validateRule(r,library=false){
   check(r && text(r.instructions) && Array.isArray(r.required) && r.required.every(k=>fields.includes(k)) &&
     (r.level!==undefined || actions.every(k=>typeof r.permissions?.[k]==='boolean')),'规范格式不正确')
-  const n=rank(r.level??r.permissions)
+  rank(r.level??r.permissions)
   for(const k of ['dimensions','seeds'])if(r[k]!==undefined)check(Array.isArray(r[k])&&r[k].length<=64&&r[k].every(v=>text(v,80)&&v.trim()),'标签推荐配置无效')
   if(library)for(const v of [r.tagPolicy?.allowCandidateTags,r.dedup?.enabled])check(v===undefined||typeof v==='boolean','库开关无效')
   if(library) check(slug(r.id) && text(r.name,100) && r.name.trim(),'库标识或名称不正确')
-  return {...(library?{id:r.id,name:r.name}:{}),instructions:r.instructions, required:[...new Set(r.required)],
-    ...Object.fromEntries(['dimensions','seeds'].filter(k=>r[k]!==undefined).map(k=>[k,[...new Set(r[k].map(v=>v.trim()))]])),
-    ...(library&&r.tagPolicy?{tagPolicy:{allowCandidateTags:r.tagPolicy.allowCandidateTags===true}}:{}),
-    ...(library&&r.dedup?{dedup:{enabled:r.dedup.enabled===true}}:{}),
-    level:levels[n],permissions:flags(n)}
 }
 async function directory(path,create=false){
   if(create) await mkdir(path,{mode:0o700}).catch(e=>{if(e.code!=='EEXIST')throw e})
@@ -45,7 +40,7 @@ async function readConfig(root){
     const st=await h.stat();check(st.isFile()&&st.nlink===1&&st.size<=1024**2,'配置文件异常')
     const bytes=await h.readFile(), c=JSON.parse(bytes)
     check(c.schema_version===1 && Array.isArray(c.libraries) && new Set(c.libraries.map(x=>x.id)).size===c.libraries.length,'库配置版本或 ID 异常')
-    rule(c.global); c.libraries.forEach(x=>rule(x,true))
+    validateRule(c.global); c.libraries.forEach(x=>validateRule(x,true))
     return {c,revision:digest(bytes)}
   }finally{await h.close()}
 }
@@ -74,12 +69,6 @@ function patchMeta(base,patch,create){
   if(m.entry!==undefined) check(safe(m.entry),'入口无效')
   check(Buffer.byteLength(JSON.stringify(m))<128*1024,'元数据过大')
   return m
-}
-
-function required(after,lib,evidence){
-  if(after.lifecycle!=='active')return
-  for(const k of lib.required)check(k==='tags'?after.tags.length:after[k]?.trim(),`缺少必填字段 ${k}`)
-  if(lib.id==='experience')check(evidence||after.evidence,'经验库正式记录需要原件。请新建附带日志 ZIP 的记录，核对后再归档无原件草稿。')
 }
 
 function ownerView(p,state){
@@ -127,7 +116,7 @@ export function createService({root,bindings={},agentLibraries=builtinIds}={}){
     const effective=c.libraries.map(l=>{
       const n=Math.max(rank(c.global.level),rank(l.level),grant(agentLibraries,l.id))
       const union=k=>[...new Set([...(c.global[k]??[]),...(l[k]??[])])]
-      return {...l,required:union('required'),dimensions:union('dimensions'),seeds:union('seeds'),
+      return {...l,dimensions:union('dimensions'),seeds:union('seeds'),
         tagPolicy:{allowCandidateTags:c.global.tagPolicy.allowCandidateTags||!!l.tagPolicy?.allowCandidateTags},
         dedup:{enabled:c.global.dedup.enabled||!!l.dedup?.enabled},level:levels[n],permissions:flags(n)}
     })
@@ -136,18 +125,25 @@ export function createService({root,bindings={},agentLibraries=builtinIds}={}){
     const authorize=(id,key)=>{const l=allowed.find(x=>x.id===id);check(l&&(user||l.permissions[key]),'资产不可用或无权访问');return l}
     for(const [token,p] of pending)if(Date.parse(p.view.expiresAt)<=Date.now())pending.delete(token)
     if(action==='configure'){
-      check(revision===input.configVersion,'规范已更新，请刷新')
-      if(input.library){
-        const l=rule(input.library,true), i=c.libraries.findIndex(x=>x.id===l.id)
-        if(i<0){await directory(join(root,l.id),true);c.libraries.push(l)}else c.libraries[i]={...c.libraries[i],...l}
-      }else {
-        const {tagPolicy,dedup}=input.global
-        c.global={...c.global,...rule(input.global),tagPolicy:{allowCandidateTags:tagPolicy?.allowCandidateTags??c.global.tagPolicy.allowCandidateTags,
-          visibility:tagPolicy?.visibility??c.global.tagPolicy.visibility},dedup:{enabled:dedup?.enabled??c.global.dedup.enabled}}
-        upgrade(c)
+      check(revision===input.configVersion,'资产库已更新，请刷新')
+      const l=input.library
+      check(Object.keys(input).every(k=>['library','configVersion'].includes(k)) && l &&
+        Object.keys(l).every(k=>['id','name'].includes(k)),'仅支持创建或重命名资产库')
+      check(text(l.name,100)&&l.name.trim(),'请填写有效的库名称（最多 100 字）')
+      const name=l.name.trim(), id=l.id===undefined?randomUUID():l.id
+      const nameKey=s=>s.trim().normalize('NFKC').toLowerCase()
+      check(!c.libraries.some(x=>x.id!==id&&nameKey(x.name)===nameKey(name)),'已存在同名资产库')
+      if(l.id===undefined){
+        check(c.libraries.length<512,'资产库数量已达上限')
+        c.libraries.push({id,name,instructions:'',required:[],level:'propose',permissions:flags(4)})
+      }else{
+        const existing=c.libraries.find(x=>x.id===id)
+        check(existing,'资产库不存在，请刷新')
+        existing.name=name
       }
       check(Buffer.byteLength(JSON.stringify(c,null,2))<1024**2,'库配置过大')
-      await atomicConfig(root,c,revision);pending.clear();searches.clear();return {ok:true}
+      if(l.id===undefined)await mkdir(join(root,id),{mode:0o700})
+      await atomicConfig(root,c,revision);pending.clear();searches.clear();return {ok:true,id}
     }
     if(action==='reject'){check(pending.delete(input.token),'提案不存在');return {ok:true}}
     if(action==='rebuild')return refresh(c,revision)
@@ -166,19 +162,19 @@ export function createService({root,bindings={},agentLibraries=builtinIds}={}){
     const vocabulary=user?state.tags:visible(state.tags,ids,c.global.tagPolicy.visibility)
     const map=lookup(vocabulary), all=lookup(state.tags)
     const project=names=>canonical(names.filter(n=>user||map.has(key(n))),map)
-    const global={...c.global,...policy(c.global,vocabulary.length)}
-    if(!user&&global.seeds)global.seeds=project(global.seeds)
     const tagVersion=digest(JSON.stringify(state))
     if(action==='catalog'){
-      if(!user)return {configured:true,global,libraries:allowed.map(lib=>{
-        const {id,name,level,required,instructions,dimensions,seeds,examples,tagPolicy,dedup}=lib
-        return {id,name,level,required,instructions,dimensions,examples,dedup,
+      if(user)return {configured:true,libraries:c.libraries.map(({id,name})=>({id,name})),
+        bindingKeys:Object.keys(bindings),configVersion:revision,issues,
+        tagNames:state.tags.map(t=>t.name),pending:[...pending.values()].map(p=>ownerView(p,state))}
+      const {instructions,dimensions,seeds}=c.global
+      const global={instructions,dimensions,seeds:seeds&&project(seeds),...policy(c.global,vocabulary.length)}
+      return {configured:true,global,libraries:allowed.map(lib=>{
+        const {id,name,level,instructions,dimensions,seeds,examples,tagPolicy,dedup}=lib
+        return {id,name,level,instructions,dimensions,examples,dedup,
           seeds:canonical(seeds.filter(s=>map.has(key(s))),map),
           tagPolicy:{...tagPolicy,effectiveMax:policy(lib,vocabulary.length).tagPolicy.effectiveMax}}
       })}
-      return {configured:true,global,libraries:c.libraries,hostLevels:Object.fromEntries(effective.map(l=>[l.id,levels[grant(agentLibraries,l.id)]])),
-        recommendedInsights:presets.find(l=>l.id==='insights').instructions,bindingKeys:Object.keys(bindings),configVersion:revision,issues,
-        tagNames:state.tags.map(t=>t.name),pending:[...pending.values()].map(p=>ownerView(p,state))}
     }
     if(action==='tags'){
       if(input.library)authorize(input.library,'search')
@@ -216,7 +212,7 @@ export function createService({root,bindings={},agentLibraries=builtinIds}={}){
       return {items,total:result.total,dedupToken:id}
     }
     if(action==='commit'||action==='preview'){
-      const p=pending.get(input.token);check(p&&revision===p.revision&&Date.parse(p.view.expiresAt)>Date.now(),'提案已过期或规范已变更')
+      const p=pending.get(input.token);check(p&&revision===p.revision&&Date.parse(p.view.expiresAt)>Date.now(),'提案已过期或资产库已变更')
       const view=ownerView(p,state), next=structuredClone(state)
       let {after,rel}=view, version=p.version
       const {targetLibrary,updateId,decisions}=input.review??{}
@@ -245,8 +241,7 @@ export function createService({root,bindings={},agentLibraries=builtinIds}={}){
       if(version)check(catalog.get(after.id)?.rel===rel,'资产已移动或冲突')
       else check(!catalog.get(after.id),'资产 ID 已存在')
       if(action==='preview')return {...view,after,rel}
-      required(after,dest,p.attachment?.evidence)
-      const {revision:latest}=await readConfig(root);check(latest===revision,'规范已更新')
+      const {revision:latest}=await readConfig(root);check(latest===revision,'资产库已更新')
       await publishWithTags(root,{rel,meta:after,version,attachment:p.attachment},state,next)
       pending.delete(input.token)
       const result={id:after.id,rel,indexed:false}
@@ -302,7 +297,6 @@ export function createService({root,bindings={},agentLibraries=builtinIds}={}){
     if(input.op==='archive')after.lifecycle='archived'
     if(input.op==='restore')after.lifecycle='inbox'
     if(input.op==='promote')after.lifecycle='active'
-    required(after,lib,input.evidence)
     const category=input.category||'';check(!category||(text(category,256)&&category.split('/').every(slug)),'分类目录格式不正确')
     const rel=create?[lib.id,category,id].filter(Boolean).join('/'):row.rel
     const warnings=[]

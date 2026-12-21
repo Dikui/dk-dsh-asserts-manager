@@ -7,7 +7,7 @@ import {makeContext,disposeState,fixture,post,ROUTE_PATH,PORT,MAX_BODY_BYTES,OWN
 const TOOL_NAMES = ['asset_catalog', 'asset_tags', 'asset_search', 'asset_read', 'asset_plan', 'asset_commit']
 const DEFAULT_IDS = ['experience','tools','materials','ideas','market','insights']
 
-test('initial setup uses only the owner config editor, never adopts unrelated data or prior grants',async t=>{
+test('initial setup saves only the root and preserves existing host restrictions',async t=>{
   const {base,root}=await fixture(t)
   const {ctx,state}=makeContext()
   t.after(()=>disposeState(state))
@@ -20,11 +20,11 @@ test('initial setup uses only the owner config editor, never adopts unrelated da
   assert.equal((await setup(base)).status,400)
   assert.equal(row.root,undefined)
   assert.equal((await setup(root)).status,200)
-  assert.deepEqual(row,{root,agentLibraries:DEFAULT_IDS})
+  assert.deepEqual(row,{root,agentLibraries:['ideas']})
   assert.equal((await setup(root)).status,400)
 })
 
-test('only an owner can edit one host grant and stale edits are refused',async t=>{
+test('the old host grant editor is no longer available',async t=>{
   const {root}=await fixture(t)
   const {ctx,state}=makeContext();t.after(()=>disposeState(state))
   let row={root,agentLibraries:['ideas','tools']}
@@ -34,9 +34,8 @@ test('only an owner can edit one host grant and stale edits are refused',async t
   const {configVersion}= (await post(state,{action:'catalog',input:{}})).body.result
   const request={action:'authorize',input:{configVersion,id:'ideas',previous:'propose',level:'discover'}}
   assert.equal((await post(state,request,{peer:null})).status,403)
-  assert.equal((await post(state,request)).status,200)
-  assert.deepEqual(row,{root,agentLibraries:{ideas:'discover',tools:'propose'}})
   assert.equal((await post(state,request)).status,400)
+  assert.deepEqual(row,{root,agentLibraries:['ideas','tools']})
 })
 
 test('Host Config validates root, bindings and agentLibraries through Standard Schema', () => {

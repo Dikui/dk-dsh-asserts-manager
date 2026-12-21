@@ -10,7 +10,7 @@
    - 推荐 3～5 个，不凑数。先覆盖领域和用途，再选形态与实现方式。构思兼顾产品创意、形态和用途（如个人整理、快捷切换等效率工具）；观点兼顾领域、产品设计与知识组织；实操排障兼顾踩坑记录、排障和工程实践；商业拆解保留产品行业（如 AI 编程）及竞品分析、定价策略、商业模式，不要用单个品牌挤掉领域。
    - 用途复核：工具用于触发脚本、批处理或快捷执行时同时考虑“脚本”和“自动化”；面向编程、代码审查的复用模板应标“开发工具”，不要只用“工程实践”代替。标签描述使用场景，不改变主库。
    - 词表没有且预计至少复用三次的技术栈、运行平台、专名才用 candidateTags:[{name,reason}]，遵循 tagPolicy.naming 和 effectiveMax。明确依赖的通用平台和技术栈优先于单一产品名（如 Mac 桌面软件用 macOS），不能遗漏关键平台；不要把状态当标签。已有标签足以检索时，不为单个品牌、风格或次要实现语言额外造词。上限不是配额。
-4. 新建或修改前逐条调用 `asset_search({groups:["核心词 主题","另一说法"],tags:["相关标签"]})`，用 2～3 组不同概念词跨库查重。组内全匹配，组间及标签任一命中，标签相同不一定重复。把一次性 dedupToken 带给 `asset_plan`，真正相似的 ID 放 relatedAssets。用户要补记、纠正或命中同一成果时先 `asset_read` 核对，提交 op:update、原 id、最新 version 和仅变动的 patch，保留原文并追加补充，不另建；多条不能消歧才询问。归档、恢复或转正也先读版本。新建用 op:create、library、patch.name 和描述字段，缺原件或必填信息先留 inbox，不编造来源、网址或验证过程。每条获得独立 token 即停止提案。
+4. 新建或修改前逐条调用 `asset_search({groups:["核心词 主题","另一说法"],tags:["相关标签"]})`，用 2～3 组不同概念词跨库查重。组内全匹配，组间及标签任一命中，标签相同不一定重复。把一次性 dedupToken 带给 `asset_plan`，真正相似的 ID 放 relatedAssets。用户要补记、纠正或命中同一成果时先 `asset_read` 核对，提交 op:update、原 id、最新 version 和仅变动的 patch，保留原文并追加补充，不另建；多条不能消歧才询问。归档、恢复或转正也先读版本。新建用 op:create、library、patch.name 和描述字段，默认留在 inbox；正式入库也无需补齐可选字段或日志 ZIP，不编造来源、网址或验证过程。每条获得独立 token 即停止提案。
 5. `asset_plan` 的 library、alternativeLibrary、classificationReason、existingTags、candidateTags、relatedAssets、dedupToken 都在**顶层**，不放 patch。备选库必须用 alternativeLibrary 传，不能只写进理由；relatedAssets 只填已查到的相似资产 ID，不用待确认提案 ID。将返回的 `token` 交给用户，并明确请用户在**本地资产中心**查看差异、确认或拒绝。绝不要声称已提交或已生效。
 6. 用户确认后，再用 `asset_commit` 传入该 token 查询回执；只有工具成功返回回执，才可向用户报告资产 `id`、位置 `rel` 与是否已索引 `indexed`。若仍报未确认或进程已重启，请用户在资产中心核对，不要重复提交同一变更。
 
