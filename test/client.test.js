@@ -402,8 +402,10 @@ test('ux copy: rule settings are restored without access levels or host grants, 
   const restored = [
     'tab.rules', 'rules.title', 'rules.desc', 'rules.save', 'rules.saved', 'rules.edit',
     'rules.dimensions', 'rules.seeds', 'rules.vocab', 'rules.candidates', 'rules.dedup',
-    'detail.promoteHint', 'detail.experiencePromoteBlocked',
+    'rules.directInbox', 'rules.directInboxHint', 'rules.inherit',
+    'detail.promoteHint', 'detail.experiencePromoteBlocked', 'detail.promoteWithEvidence', 'detail.promoteEvidenceLabel',
     'create.ruleHint.required', 'create.ruleHint.none', 'create.activeExperienceNeedsEvidence', 'create.missingRequired',
+    'dock.title', 'dock.confirm', 'dock.detail', 'dock.reject', 'dock.refresh',
   ]
   const removedAccess = [
     'access.host', 'access.open', 'access.levels', 'access.rule', 'access.safe', 'access.changed',
@@ -458,6 +460,7 @@ test('pure helpers: search input, library name payloads, rule payloads, diffs an
     global: {
       instructions: ' organize ', required: ['tags', 'notes'], dimensions: ['alpha', 'beta'], seeds: ['seed'],
       tagPolicy: { visibility: 'strict_per_library', allowCandidateTags: true }, dedup: { enabled: false },
+      allowAgentDirectInbox: false,
     },
   })
   assert.deepEqual(h.buildLibraryRulePayload({
@@ -478,9 +481,14 @@ test('pure helpers: search input, library name payloads, rule payloads, diffs an
   assert.equal(h.ruleTagPolicy({}).allowCandidateTags, true)
   assert.equal(h.ruleDedupEnabled({}), true)
   assert.equal(h.ruleDedupEnabled({ dedup: { enabled: false } }), false)
+  assert.equal(h.ruleDedupEnabled({ id: 'tools' }), null)
+  assert.equal(h.ruleTagPolicy({ id: 'tools' }).allowCandidateTags, null)
+  assert.equal(h.effectiveBool(null, true), true)
+  assert.equal(h.effectiveBool(false, true), false)
+  assert.equal(h.effectiveBool(true, false), true)
   const inherited = h.buildLibraryRulePayload({ id: 'tools' }, 11).library
-  assert.equal(inherited.dedup.enabled, false)
-  assert.equal(inherited.tagPolicy.allowCandidateTags, false)
+  assert.equal(inherited.dedup.enabled, null)
+  assert.equal(inherited.tagPolicy.allowCandidateTags, null)
 })
 
 test('create validation: active experience needs restricted ZIP evidence; required hints do not block drafts; storage stays protected', () => {
@@ -926,6 +934,8 @@ test('rules tab: shows classification and merged policies, then edits global rul
   rt.flush()
   findHost(rt.node, n => n.props.id === 'la-dedup').props.onClick()
   rt.flush()
+  findHost(rt.node, n => n.props.id === 'la-direct-inbox').props.onClick()
+  rt.flush()
   form = findHost(rt.node, n => n.props.id === 'la-rule-form')
   form.props.onSubmit({ preventDefault() {} })
   await settle(rt)
@@ -939,6 +949,7 @@ test('rules tab: shows classification and merged policies, then edits global rul
       seeds: ['sa', 'sb'],
       tagPolicy: { visibility: 'strict_per_library', allowCandidateTags: true },
       dedup: { enabled: true },
+      allowAgentDirectInbox: true,
     },
   })
   for (const key of ['name', 'permissions', 'level', 'id']) assert.equal(Object.prototype.hasOwnProperty.call(configured[0].global, key), false, key)
@@ -1004,7 +1015,9 @@ test('library rule editor: adopts recommended guidance and sends only library ru
   rt.flush()
   findHost(rt.node, n => n.props.id === 'la-r-seeds').props.onChange({ target: { value: 's1, s2' } })
   rt.flush()
-  findHost(rt.node, n => n.props.id === 'la-candidates').props.onClick()
+  findHost(rt.node, n => n.props.id === 'la-candidates').props.onChange({ target: { value: 'on' } })
+  rt.flush()
+  findHost(rt.node, n => n.props.id === 'la-dedup').props.onChange({ target: { value: 'inherit' } })
   rt.flush()
   findHost(rt.node, n => n.props.id === 'la-rule-form').props.onSubmit({ preventDefault() {} })
   await settle(rt)
@@ -1014,7 +1027,7 @@ test('library rule editor: adopts recommended guidance and sends only library ru
     library: {
       id: 'insights', instructions: '推荐的新说明', required: ['summary', 'notes'],
       dimensions: ['d1', 'd2'], seeds: ['s1', 's2'],
-      tagPolicy: { allowCandidateTags: true }, dedup: { enabled: false },
+      tagPolicy: { allowCandidateTags: true }, dedup: { enabled: null },
     },
   })
   for (const key of ['name', 'permissions', 'level']) assert.equal(Object.prototype.hasOwnProperty.call(configured[0].library, key), false, key)
@@ -1047,7 +1060,7 @@ test('create modal: required-field hint merges rules and active experience expla
   assert.match(textOf(rt.node), /经验库的正式资产必须附带原始记录/)
 })
 
-test('detail: an experience draft without evidence skips content reads, shows no preview text and blocks promotion with a hint', async () => {
+test('detail: an experience draft without evidence lets the user attach a log ZIP to promote', async () => {
   const host = makeHost()
   const meta = {
     id: 'exp-draft-1', name: '未验证经验', library: 'experience', lifecycle: 'inbox', evidence: false,
@@ -1058,8 +1071,12 @@ test('detail: an experience draft without evidence skips content reads, shows no
   const mock = installFetch((body) => {
     calls.push(body)
     if (body.action === 'catalog') return { ok: true, result: readyCatalog() }
-    if (body.action === 'search') return { ok: true, result: { items: [{ rel: 'experience/exp-draft-1.md', meta }], total: 1 } }
-    if (body.action === 'read') return { ok: true, result: { meta, rel: 'experience/exp-draft-1.md', version: 3, text: '' } }
+    if (body.action === 'search') return { ok: true, result: { items: [{ rel: 'experience/exp-draft-1', meta }], total: 1 } }
+    if (body.action === 'read') return { ok: true, result: { meta, rel: 'experience/exp-draft-1', version: 3, text: '' } }
+    if (body.action === 'plan') return {
+      ok: true,
+      result: { token: 'tok-zip', op: 'promote', before: meta, after: { ...meta, lifecycle: 'active' }, rel: 'experience/exp-draft-1', warnings: [], expiresAt: new Date(Date.now() + 60000).toISOString() },
+    }
     throw new Error('unexpected action ' + body.action)
   })
   try {
@@ -1071,13 +1088,58 @@ test('detail: an experience draft without evidence skips content reads, shows no
     card.props.onClick()
     await settle(rt)
     assert.ok(calls.some((c) => c.action === 'read' && c.input.id === 'exp-draft-1'))
-    assert.match(textOf(rt.node), /请新建带日志 ZIP 的记录，核对后归档草稿/)
+    assert.match(textOf(rt.node), /填入 DSH 日志 ZIP 的本地绝对路径/)
     assert.match(textOf(rt.node), /该资产没有可预览的文本内容/)
-    assert.equal(findButton(rt.node, '转为正式资产'), null, 'promote is blocked for an inbox experience draft without evidence')
     assert.equal(findAll(rt.node, (n) => n.kind === 'host' && n.props['data-promote-blocked'] === 'true').length, 1)
-    // Without an entry or evidence there is nothing to load and no content read is issued.
     assert.equal(calls.filter((c) => c.action === 'read').length, 1)
     assert.equal(calls.some((c) => c.input && c.input.content === true), false)
+    const zipBtn = findButton(rt.node, '附 ZIP 转正')
+    assert.ok(zipBtn)
+    zipBtn.props.onClick()
+    rt.flush()
+    assert.match(textOf(rt.node), /请输入 \.zip 格式/)
+    findHost(rt.node, n => n.props.id === 'la-promote-evidence-path').props.onChange({ target: { value: '/tmp/session.zip' } })
+    rt.flush()
+    findButton(rt.node, '附 ZIP 转正').props.onClick()
+    await settle(rt)
+    assert.deepEqual(calls.find(c => c.action === 'plan').input, { op: 'promote', id: 'exp-draft-1', version: 3, sourceFile: '/tmp/session.zip', evidence: true })
+    assert.match(textOf(rt.node), /确认变更提案/)
+    rt.dispose()
+  } finally { mock.restore() }
+})
+
+test('dock: conversation.input.dock registers, hides when empty, and confirms or discards pending proposals', async () => {
+  const host = makeHost()
+  const dockEntry = host.sections.find(({ meta }) => meta.name === 'conversation.input.dock')
+  assert.ok(dockEntry, 'dock slot registered')
+  assert.equal(dockEntry.meta.id, 'dsh-local-assets-proposals-dock')
+  let pending = []
+  const committed = []
+  const mock = installFetch((body) => {
+    if (body.action === 'catalog') return { ok: true, result: readyCatalog({ pending }) }
+    if (body.action === 'commit') { committed.push(body.input.token); pending = []; return { ok: true, result: { id: 'a1', rel: 'ideas/a1', indexed: true } } }
+    throw new Error('unexpected action ' + body.action)
+  })
+  try {
+    const rt = host.runtime
+    rt.render(host.React.createElement(dockEntry.Component))
+    await settle(rt)
+    assert.equal(rt.node, null, 'dock hides when no pending proposals')
+
+    pending = [{
+      token: 'dock-1', op: 'create', before: null,
+      after: { id: 'a1', name: '快捷灵感', library: 'ideas', tags: ['想法'], lifecycle: 'inbox' },
+      rel: 'ideas/a1', warnings: [], expiresAt: new Date(Date.now() + 3600000).toISOString(),
+    }]
+    rt.dispose()
+    rt.render(host.React.createElement(dockEntry.Component))
+    await settle(rt)
+    assert.match(textOf(rt.node), /本地资产待确认提案（1）/)
+    assert.match(textOf(rt.node), /快捷灵感/)
+    findButton(rt.node, '确认提交').props.onClick()
+    await settle(rt)
+    assert.deepEqual(committed, ['dock-1'])
+    assert.match(textOf(rt.node), /已提交「快捷灵感」/)
     rt.dispose()
   } finally { mock.restore() }
 })

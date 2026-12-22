@@ -148,6 +148,11 @@ test('rebuild indexes nested categories with health, versions and clean issues',
   assert.equal(catalog.search({q: 'deadbeefcafe'}).total, 0)
   assert.equal(catalog.search({q: 'restricted'}).total, 0)
   assert.equal(catalog.search({q: 'contains missing'}).total, 0)
+  // Discovery search includes notes and source, excludes custom/evidence, and supports empty group tags.
+  assert.deepEqual(catalog.search({q: '100%', discoveryOnly: true}).items.map(i => i.meta.id), [alphaId])
+  assert.deepEqual(catalog.search({q: 'import', discoveryOnly: true}).items.map(i => i.meta.id), [betaId])
+  assert.equal(catalog.search({q: 'cobalt', discoveryOnly: true}).total, 0)
+  assert.deepEqual(catalog.search({groups: ['alpha notes', 'missing'], anyTags: []}).items.map(i => i.meta.id), [alphaId])
 
   assert.equal(catalog.search({allowedLibraries: ['ideas']}).total, 2)
   assert.deepEqual(catalog.search({allowedLibraries: ['tools']}).items.map(i => i.meta.id), [gammaId])
@@ -175,6 +180,25 @@ test('rebuild indexes nested categories with health, versions and clean issues',
 
   // The asset package and its nested contents were never modified.
   assert.equal(await exists(join(alphaDir, 'vendor', 'pkg', 'asset.yaml')), true)
+})
+
+test('search ranks title matches first and sorts ties by updated_at desc then rel asc', async t => {
+  const {root, open} = await fixture(t)
+  await mkdir(join(root, 'ideas'))
+  const oldTitle = UUID(11), newNotes = UUID(12), newTitle = UUID(13)
+  await putAsset(root, 'ideas/a-old-title', meta('ideas', {
+    id: oldTitle, name: 'Redis cache guide', notes: '', updated_at: '2026-01-01T00:00:00Z',
+  }))
+  await putAsset(root, 'ideas/b-new-notes', meta('ideas', {
+    id: newNotes, name: 'Backend notes', notes: 'Mentions redis cache', updated_at: '2026-03-01T00:00:00Z',
+  }))
+  await putAsset(root, 'ideas/c-new-title', meta('ideas', {
+    id: newTitle, name: 'Redis cache v2', notes: '', updated_at: '2026-02-01T00:00:00Z',
+  }))
+  const catalog = open()
+  await catalog.rebuild(['ideas'])
+  assert.deepEqual(catalog.search({}).items.map(i => i.meta.id), [newNotes, newTitle, oldTitle])
+  assert.deepEqual(catalog.search({q: 'redis cache', discoveryOnly: true}).items.map(i => i.meta.id), [newTitle, oldTitle, newNotes])
 })
 
 test('free-text search escapes LIKE wildcards and requires every token', async t => {

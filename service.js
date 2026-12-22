@@ -3,38 +3,46 @@ import {basename,join,isAbsolute,resolve,parse} from 'node:path'
 import {constants as fs} from 'node:fs'
 import {lstat,realpath,mkdir,open,readdir} from 'node:fs/promises'
 import {Catalog} from './catalog.js'
-import {load,publishWithTags,atomicConfig,readEntry,serializeRoot,readTags,saveTags} from './store.js'
+import {load,publishWithTags,atomicConfig,readEntry,serializeRoot,readTags,saveTags,readPending,savePending} from './store.js'
 import {fields,builtinIds,policy,presets,upgrade} from './rules.js'
-import {initialize,lookup,canonical,visible,queryTags,normalizePlan,resolveTags,key,manage} from './tags.js'
+import {initialize,lookup,canonical,visible,queryTags,normalizePlan,resolveTags,stats,key,manage} from './tags.js'
 
+const PROPOSAL_TTL_MS = 24 * 60 * 60 * 1000
 const digest=b=>createHash('sha256').update(b).digest('hex')
 const check=(ok,msg='参数不合法')=>{if(!ok) throw Error(msg)}
 const slug=s=>typeof s==='string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(s) && s.length<=80
 const text=(s,n=4096)=>typeof s==='string' && s.length<=n && !s.includes('\0')
 const ruleKeys=['instructions','required','dimensions','seeds','tagPolicy','dedup']
+const globalRuleKeys=[...ruleKeys,'allowAgentDirectInbox']
 const readOnlyGlobalKeys=new Set(['requireUserConfirmation','allowAgentDirectCommit','decisionTree','boundaries'])
 function validateRule(r,library=false){
   check(r && text(r.instructions) && Array.isArray(r.required) && r.required.every(k=>fields.includes(k)),'规范格式不正确')
   for(const k of ['dimensions','seeds'])if(r[k]!==undefined)check(Array.isArray(r[k])&&r[k].length<=64&&r[k].every(v=>text(v,80)&&v.trim()),'标签推荐配置无效')
-  if(library)for(const v of [r.tagPolicy?.allowCandidateTags,r.dedup?.enabled])check(v===undefined||typeof v==='boolean','库开关无效')
+  if(!library && r.allowAgentDirectInbox!==undefined)check(typeof r.allowAgentDirectInbox==='boolean','收集箱直写策略无效')
+  if(library)for(const v of [r.tagPolicy?.allowCandidateTags,r.dedup?.enabled])check(v===undefined||v===null||typeof v==='boolean','库开关无效')
   if(library) check(slug(r.id) && text(r.name,100) && r.name.trim(),'库标识或名称不正确')
 }
 function normalizeRule(r,library=false){
   validateRule(r,library)
   return {...(library?{id:r.id,name:r.name}:{}),instructions:r.instructions,required:[...new Set(r.required)],
     ...Object.fromEntries(['dimensions','seeds'].filter(k=>r[k]!==undefined).map(k=>[k,[...new Set(r[k].map(v=>v.trim()))]])),
-    ...(library&&r.tagPolicy?{tagPolicy:{allowCandidateTags:r.tagPolicy.allowCandidateTags===true}}:{}),
-    ...(library&&r.dedup?{dedup:{enabled:r.dedup.enabled===true}}:{})}
+    ...(library&&typeof r.tagPolicy?.allowCandidateTags==='boolean'?{tagPolicy:{allowCandidateTags:r.tagPolicy.allowCandidateTags}}:{}),
+    ...(library&&typeof r.dedup?.enabled==='boolean'?{dedup:{enabled:r.dedup.enabled}}:{})}
 }
 function globalRule(base,patch){
   check(patch && typeof patch==='object' && !Array.isArray(patch),'规范格式不正确')
   for(const k of ['permissions','level','name','id'])check(!Object.hasOwn(patch,k),'编辑规则不接受权限或名称')
-  check(Object.keys(patch).every(k=>ruleKeys.includes(k)||readOnlyGlobalKeys.has(k)),'规范包含不支持字段')
-  check(ruleKeys.some(k=>Object.hasOwn(patch,k)),'规范格式不正确')
+  check(Object.keys(patch).every(k=>globalRuleKeys.includes(k)||readOnlyGlobalKeys.has(k)),'规范包含不支持字段')
+  check(globalRuleKeys.some(k=>Object.hasOwn(patch,k)),'规范格式不正确')
   const merged={...base}
   for(const k of ['instructions','required','dimensions','seeds'])if(Object.hasOwn(patch,k))merged[k]=patch[k]
   const normalized=normalizeRule(merged)
   const tagPolicy={...base.tagPolicy}, dedup={...base.dedup}
+  let allowAgentDirectInbox=base.allowAgentDirectInbox===true
+  if(Object.hasOwn(patch,'allowAgentDirectInbox')){
+    check(typeof patch.allowAgentDirectInbox==='boolean','收集箱直写策略无效')
+    allowAgentDirectInbox=patch.allowAgentDirectInbox
+  }
   if(Object.hasOwn(patch,'tagPolicy')){
     const tp=patch.tagPolicy
     check(tp && typeof tp==='object' && !Array.isArray(tp),'标签或查重策略无效')
@@ -46,11 +54,11 @@ function globalRule(base,patch){
     check(d && typeof d==='object' && !Array.isArray(d),'标签或查重策略无效')
     if(Object.hasOwn(d,'enabled')){check(typeof d.enabled==='boolean','标签或查重策略无效');dedup.enabled=d.enabled}
   }
-  return {...normalized,tagPolicy,dedup}
+  return {...normalized,tagPolicy,dedup,allowAgentDirectInbox}
 }
 function libraryRule(base,patch){
   check(patch && typeof patch==='object' && !Array.isArray(patch),'规范格式不正确')
-  for(const k of ['permissions','level','name'])check(!Object.hasOwn(patch,k),'编辑规则不接受权限或名称')
+  for(const k of ['permissions','level','name','allowAgentDirectInbox'])check(!Object.hasOwn(patch,k),'编辑规则不接受权限或名称')
   check(Object.keys(patch).every(k=>k==='id'||ruleKeys.includes(k)),'规范包含不支持字段')
   check(ruleKeys.some(k=>Object.hasOwn(patch,k)),'规范格式不正确')
   const merged={...base}
@@ -59,17 +67,30 @@ function libraryRule(base,patch){
     const tp=patch.tagPolicy
     check(tp && typeof tp==='object' && !Array.isArray(tp),'库开关无效')
     const policy={...base.tagPolicy}
-    if(Object.hasOwn(tp,'allowCandidateTags')){check(typeof tp.allowCandidateTags==='boolean','库开关无效');policy.allowCandidateTags=tp.allowCandidateTags}
-    merged.tagPolicy=policy
+    if(Object.hasOwn(tp,'allowCandidateTags')){
+      check(tp.allowCandidateTags===null||tp.allowCandidateTags===undefined||typeof tp.allowCandidateTags==='boolean','库开关无效')
+      if(typeof tp.allowCandidateTags==='boolean')policy.allowCandidateTags=tp.allowCandidateTags
+      else delete policy.allowCandidateTags
+    }
+    if(Object.keys(policy).length)merged.tagPolicy=policy
+    else delete merged.tagPolicy
   }
   if(Object.hasOwn(patch,'dedup')){
     const d=patch.dedup
     check(d && typeof d==='object' && !Array.isArray(d),'库开关无效')
     const dedup={...base.dedup}
-    if(Object.hasOwn(d,'enabled')){check(typeof d.enabled==='boolean','库开关无效');dedup.enabled=d.enabled}
-    merged.dedup=dedup
+    if(Object.hasOwn(d,'enabled')){
+      check(d.enabled===null||d.enabled===undefined||typeof d.enabled==='boolean','库开关无效')
+      if(typeof d.enabled==='boolean')dedup.enabled=d.enabled
+      else delete dedup.enabled
+    }
+    if(Object.keys(dedup).length)merged.dedup=dedup
+    else delete merged.dedup
   }
-  return {...base,...normalizeRule(merged,true)}
+  const next={...base,...normalizeRule(merged,true)}
+  if(typeof merged.tagPolicy?.allowCandidateTags!=='boolean')delete next.tagPolicy
+  if(typeof merged.dedup?.enabled!=='boolean')delete next.dedup
+  return next
 }
 async function directory(path,create=false){
   if(create) await mkdir(path,{mode:0o700}).catch(e=>{if(e.code!=='EEXIST')throw e})
@@ -141,9 +162,12 @@ function ownerView(p,state){
   return view
 }
 
-export function createService({root,bindings={},agentLibraries=builtinIds}={}){
-  let catalog, issues=[], indexedRevision, queue=Promise.resolve()
+export function createService({root,bindings={}}={}){
+  let catalog, issues=[], indexedRevision, pendingLoaded=false, queue=Promise.resolve()
   const pending=new Map(), receipts=new Map(), searches=new Map()
+  async function persistPending(){
+    await savePending(root,[...pending.values()])
+  }
   async function refresh(c,revision){
     indexedRevision=undefined
     catalog??=new Catalog(root)
@@ -167,18 +191,31 @@ export function createService({root,bindings={},agentLibraries=builtinIds}={}){
     if(user && action==='catalog'){
       for(const id of builtinIds)await directory(join(root,id),true)
       if(original!==JSON.stringify(c)){
-        revision=await atomicConfig(root,c,revision);pending.clear()
+        revision=await atomicConfig(root,c,revision);pending.clear();pendingLoaded=true;await persistPending()
       }
+    }
+    if(!pendingLoaded){
+      pendingLoaded=true
+      const saved=await readPending(root)
+      let pruned=false
+      for(const p of saved){
+        if(p&&p.view&&typeof p.view.token==='string'&&p.revision===revision&&Date.parse(p.view.expiresAt)>Date.now()){
+          pending.set(p.view.token,p)
+        }else pruned=true
+      }
+      if(pruned)await persistPending()
     }
     const effective=c.libraries.map(l=>{
       const union=k=>[...new Set([...(c.global[k]??[]),...(l[k]??[])])]
       return {...l,required:union('required'),dimensions:union('dimensions'),seeds:union('seeds'),
-        tagPolicy:{allowCandidateTags:c.global.tagPolicy.allowCandidateTags||!!l.tagPolicy?.allowCandidateTags},
-        dedup:{enabled:c.global.dedup.enabled||!!l.dedup?.enabled}}
+        tagPolicy:{allowCandidateTags:typeof l.tagPolicy?.allowCandidateTags==='boolean'?l.tagPolicy.allowCandidateTags:c.global.tagPolicy.allowCandidateTags},
+        dedup:{enabled:typeof l.dedup?.enabled==='boolean'?l.dedup.enabled:c.global.dedup.enabled}}
     })
     const ids=effective.map(l=>l.id)
     const requireLibrary=id=>{const l=effective.find(x=>x.id===id);check(l,'资产不可用');return l}
-    for(const [token,p] of pending)if(Date.parse(p.view.expiresAt)<=Date.now())pending.delete(token)
+    let expiredAny=false
+    for(const [token,p] of pending)if(Date.parse(p.view.expiresAt)<=Date.now()){pending.delete(token);expiredAny=true}
+    if(expiredAny)await persistPending()
     if(action==='configure'){
       check(input && typeof input==='object' && !Array.isArray(input),'配置参数无效')
       check(revision===input.configVersion,'规范已更新，请刷新')
@@ -221,14 +258,14 @@ export function createService({root,bindings={},agentLibraries=builtinIds}={}){
           c.libraries[i]=libraryRule(c.libraries[i],l)
         }
         check(Buffer.byteLength(JSON.stringify(c,null,2))<1024**2,'库配置过大')
-        await atomicConfig(root,c,revision);pending.clear();searches.clear();return {ok:true,id}
+        await atomicConfig(root,c,revision);pending.clear();searches.clear();await persistPending();return {ok:true,id}
       }
       c.global={...c.global,...globalRule(c.global,input.global)}
       upgrade(c)
       check(Buffer.byteLength(JSON.stringify(c,null,2))<1024**2,'库配置过大')
-      await atomicConfig(root,c,revision);pending.clear();searches.clear();return {ok:true}
+      await atomicConfig(root,c,revision);pending.clear();searches.clear();await persistPending();return {ok:true}
     }
-    if(action==='reject'){check(pending.delete(input.token),'提案不存在');return {ok:true}}
+    if(action==='reject'){check(pending.delete(input.token),'提案不存在');await persistPending();return {ok:true}}
     if(action==='rebuild')return refresh(c,revision)
     if(action==='commit'&&receipts.has(input.token)){
       const r=receipts.get(input.token);requireLibrary(r.library);return r.result
@@ -244,7 +281,8 @@ export function createService({root,bindings={},agentLibraries=builtinIds}={}){
     const vocabulary=user?state.tags:visible(state.tags,ids,c.global.tagPolicy.visibility)
     const map=lookup(vocabulary), all=lookup(state.tags)
     const project=names=>canonical(names.filter(n=>user||map.has(key(n))),map)
-    const global={...c.global,...policy(c.global,vocabulary.length)}
+    const usedTagCount=stats(vocabulary,catalog.search({allowedLibraries:ids}).items).filter(t=>t.count>0).length
+    const global={...c.global,...policy(c.global,usedTagCount)}
     if(!user&&global.seeds)global.seeds=project(global.seeds)
     const tagVersion=digest(JSON.stringify(state))
     if(action==='catalog'){
@@ -252,7 +290,7 @@ export function createService({root,bindings={},agentLibraries=builtinIds}={}){
         const {id,name,required,instructions,dimensions,seeds,examples,tagPolicy,dedup}=lib
         return {id,name,required,instructions,dimensions,examples,dedup,
           seeds:canonical(seeds.filter(s=>map.has(key(s))),map),
-          tagPolicy:{...tagPolicy,effectiveMax:policy(lib,vocabulary.length).tagPolicy.effectiveMax}}
+          tagPolicy:{...tagPolicy,effectiveMax:policy(lib,usedTagCount).tagPolicy.effectiveMax}}
       })}
       return {configured:true,global,libraries:c.libraries,
         recommendedInsights:presets.find(l=>l.id==='insights').instructions,
@@ -270,12 +308,12 @@ export function createService({root,bindings={},agentLibraries=builtinIds}={}){
       check(input.tagVersion===tagVersion,'词表已更新，请刷新')
       if(['cleanup','delete'].includes(input.op))check(!issues.length,'存在未核实的资产，请先修复索引问题')
       const result=manage(state,input,catalog.search({}).items,ids)
-      if(!input.preview){await saveTags(root,state);pending.clear();searches.clear()}
+      if(!input.preview){await saveTags(root,state);pending.clear();searches.clear();await persistPending()}
       return result
     }
     if(action==='search'){
       const {q,library,tags,status,source,category,lifecycle,offset,groups}=input
-      if(groups!==undefined)check(Array.isArray(groups)&&groups.length>=2&&groups.length<=3&&groups.every(g=>text(g,100)&&g.trim())&&new Set(groups.map(g=>g.trim().toLowerCase())).size===groups.length&&Array.isArray(tags)&&tags.length&&tags.length<=64&&[q,library,status,source,category,lifecycle,offset].every(v=>v===undefined),'查重请提供 2～3 组不同核心词及标签，不加范围过滤')
+      if(groups!==undefined)check(Array.isArray(groups)&&groups.length>=2&&groups.length<=3&&groups.every(g=>text(g,100)&&g.trim())&&new Set(groups.map(g=>g.trim().toLowerCase())).size===groups.length&&(tags===undefined||(Array.isArray(tags)&&tags.length<=64))&&[q,library,status,source,category,lifecycle,offset].every(v=>v===undefined),'查重请提供 2～3 组不同核心词（可选标签），不加范围过滤')
       function expand(word,partial=false){
         if(partial&&word.length>80)return []
         const k=key(word), t=map.get(k)
@@ -329,6 +367,7 @@ export function createService({root,bindings={},agentLibraries=builtinIds}={}){
       const {revision:latest}=await readConfig(root);check(latest===revision,'规范已更新')
       await publishWithTags(root,{rel,meta:after,version,attachment:p.attachment},state,next)
       pending.delete(input.token)
+      await persistPending().catch(()=>{})
       const result={id:after.id,rel,indexed:false}
       receipts.set(input.token,{library:after.library,result});if(receipts.size>256)receipts.delete(receipts.keys().next().value)
       try{await refresh(c,revision);result.indexed=catalog.get(after.id)?.rel===rel}catch{indexedRevision=undefined}
@@ -351,8 +390,10 @@ export function createService({root,bindings={},agentLibraries=builtinIds}={}){
     }
     check(action==='plan'&&['create','update','archive','restore','promote'].includes(input.op),'操作无效')
     check(create||row.version===input.version,'资产已修改，请重新读取')
-    check(!input.sourceFile || (user&&create),'文件导入仅限用户新建')
-    check(!input.evidence || (input.sourceFile&&lib.id==='experience'),'请选择经验库和日志包')
+    const promoteEvidence=user&&input.op==='promote'&&lib.id==='experience'&&!row.meta.evidence&&!!input.evidence&&!!input.sourceFile
+    check(!input.sourceFile || (user&&(create||promoteEvidence)),'文件导入仅限用户新建或经验库草稿转正补附日志 ZIP')
+    check(!input.evidence || (input.sourceFile&&lib.id==='experience'&&(create||(input.op==='promote'&&!row.meta.evidence))),'请选择经验库和日志包')
+    if(promoteEvidence)check(!row.meta.entry,'已有入口文件的草稿不能附加受限证据')
     check(pending.size<100,'待确认提案过多')
     const now=new Date().toISOString(), id=create?randomUUID():row.meta.id
     const base=create?{id,schema_version:1,created_at:now,tags:[],storage:{mode:'managed'},lifecycle:'inbox'}:row.meta
@@ -364,13 +405,13 @@ export function createService({root,bindings={},agentLibraries=builtinIds}={}){
     if(alternativeLibrary!==undefined){check(create&&alternativeLibrary!==lib.id&&!input.sourceFile,'备选库无效');requireLibrary(alternativeLibrary)}
     check(text(classificationReason,1000)&&Array.isArray(relatedAssets)&&relatedAssets.length<=20,'分类说明或相似记录无效')
     const withTags=create||Object.hasOwn(patch,'tags')||input.existingTags!==undefined||input.candidateTags!==undefined
-    const normalized=normalizePlan(input,vocabulary,user?64:policy(lib,vocabulary.length).tagPolicy.effectiveMax)
+    const normalized=normalizePlan(input,vocabulary,user?64:policy(lib,usedTagCount).tagPolicy.effectiveMax)
     // A replacement of the visible tags must not remove the owner's hidden bindings.
     const retained=user||create?[]:base.tags.filter(n=>!map.has(key(n)))
     if(withTags)patch.tags=[...normalized.existingTags,...normalized.candidateTags.map(t=>t.name),...retained]
     const dedup=searches.get(input.dedupToken)
-    if(!user&&lib.dedup.enabled&&(create||input.op==='update')){
-      check(dedup&&dedup.revision===revision&&dedup.expires>Date.now(),'请先用 asset_search 的 groups 和 tags 查重，并传入有效 dedupToken')
+    if(!user&&lib.dedup.enabled&&create){
+      check(dedup&&dedup.revision===revision&&dedup.expires>Date.now(),'请先用 asset_search 的 groups 查重，并传入有效 dedupToken')
     }
     if(['archive','restore','promote'].includes(input.op))check(!Object.keys(patch).length)
     if(create)check(patch.lifecycle!=='archived','不能直接创建已归档资产')
@@ -406,10 +447,25 @@ export function createService({root,bindings={},agentLibraries=builtinIds}={}){
       similar.push({id:hit,name:r.meta.name,library:r.meta.library,version:r.version,canUpdate:create&&!attachment&&after.storage.mode==='managed'&&!after.entry})
     }
     const nonce=randomUUID()
-    const view={token:nonce,op:input.op,before:row?.meta??null,after,rel,warnings,expiresAt:new Date(Date.now()+600000).toISOString(),
+    const view={token:nonce,op:input.op,before:row?.meta??null,after,rel,warnings,expiresAt:new Date(Date.now()+PROPOSAL_TTL_MS).toISOString(),
       ...(attachment?{sourceFile:attachment.source,sourceDigest:attachment.digest}:{}),...normalized,classificationReason,relatedAssets:similar,...(alternativeLibrary?{alternativeLibrary}:{})}
+    if(!user&&create&&after.lifecycle==='inbox'&&c.global.allowAgentDirectInbox===true){
+      const next=structuredClone(state)
+      const names=canonical([...resolveTags(next.tags,view,after.library,[]),...retained],lookup(next.tags))
+      after.tags=names
+      check(after.tags.length<=64,'标签超过 64 个')
+      required(after,lib,undefined)
+      const {revision:latest}=await readConfig(root);check(latest===revision,'规范已更新')
+      await publishWithTags(root,{rel,meta:after,version:undefined,attachment:undefined},state,next)
+      const result={id:after.id,rel,indexed:false}
+      receipts.set(view.token,{library:after.library,result});if(receipts.size>256)receipts.delete(receipts.keys().next().value)
+      try{await refresh(c,revision);result.indexed=catalog.get(after.id)?.rel===rel}catch{indexedRevision=undefined}
+      if(dedup)searches.delete(input.dedupToken)
+      return {...view,committed:true,receipt:result,before:null,after:{id,name:after.name,library:after.library,lifecycle:after.lifecycle}}
+    }
     const proposal={view,revision,attachment,version:row?.version,patch,withTags,agent:!user,retained}
     pending.set(view.token,proposal)
+    await persistPending()
     if(dedup)searches.delete(input.dedupToken)
     if(user)return ownerView(proposal,state)
     return {...view,before:null,after:{id,name:after.name,library:after.library,lifecycle:after.lifecycle}}

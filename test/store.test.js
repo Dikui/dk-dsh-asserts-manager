@@ -10,7 +10,7 @@ import {join} from 'node:path'
 import {stringify as yamlStringify} from 'yaml'
 import {zipSync, strToU8} from 'fflate'
 import {
-  MAX_ENTRY_BYTES, StoreError, atomicConfig, load, publish, readEntry,
+  MAX_ENTRY_BYTES, StoreError, atomicConfig, load, publish, readEntry, readPending, savePending,
 } from '../store.js'
 
 const NOW = '2026-01-02T03:04:05.678Z'
@@ -815,4 +815,39 @@ test('roots must be real absolute directories, not links, files, or missing path
   await rejectsCode(() => load(join(base, 'missing-root'), 'ideas/good'), 'STORE_NOT_FOUND')
   await rejectsCode(() => load('relative/root', 'ideas/good'), 'STORE_VALIDATION')
   await rejectsCode(() => atomicConfig(root, config(), 'bad-version'), 'STORE_VALIDATION')
+})
+
+test('publish update allows attaching evidence ZIP to an experience draft and rejects ordinary attachments', async t => {
+  const {root, outside} = await setup(t)
+  const rel = 'experience/draft-one'
+  const draft = await publish(root, {rel, meta: meta({library: 'experience', lifecycle: 'inbox'})})
+  const plain = join(outside, 'note.txt')
+  await writeFile(plain, 'plain')
+  await rejectsCode(() => publish(root, {
+    rel, version: draft.version, meta: {...draft.meta, lifecycle: 'active'},
+    attachment: {source: plain, name: 'note.txt', digest: sha('plain'), evidence: false},
+  }), 'STORE_VALIDATION')
+  const archive = zipSync({'session.v4.jsonl': strToU8('line')})
+  const zipFile = join(outside, 'logs.zip')
+  await writeFile(zipFile, archive)
+  const updated = await publish(root, {
+    rel, version: draft.version, meta: {...draft.meta, lifecycle: 'active', updated_at: LATER},
+    attachment: {source: zipFile, name: 'logs.zip', digest: sha(archive), evidence: true},
+  })
+  assert.equal(updated.meta.evidence.completeness, 'pending')
+  assert.deepEqual(await readFile(join(root, ...rel.split('/'), 'evidence', 'logs.zip')), Buffer.from(archive))
+  await rejectsCode(() => publish(root, {
+    rel, version: updated.version, meta: {...updated.meta, updated_at: LATER},
+    attachment: {source: zipFile, name: 'logs2.zip', digest: sha(archive), evidence: true},
+  }), 'STORE_VALIDATION')
+})
+
+test('readPending and savePending round-trip safely and default to empty', async t => {
+  const {root} = await setup(t)
+  assert.deepEqual(await readPending(root), [])
+  const sample = [{view: {token: 'tok-1', expiresAt: LATER}, revision: 'a'.repeat(64)}]
+  await savePending(root, sample)
+  assert.deepEqual(await readPending(root), sample)
+  await savePending(root, [])
+  assert.deepEqual(await readPending(root), [])
 })

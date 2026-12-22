@@ -27,7 +27,7 @@ try {
         if(name==='asset_plan'&&!first){
           const {token}=result
           first=await owner('commit',{token})
-          assert.deepEqual(await call('asset_commit',{token}),first)
+          assert.deepEqual(await call('asset_receipt',{token}),first)
           console.log('fixture:confirmed',first.id)
         }
       }

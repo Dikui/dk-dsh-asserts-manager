@@ -7,7 +7,7 @@ import {load} from './store.js'
 import {key} from './tags.js'
 
 const DB_FILE = 'catalog.sqlite'
-const SCHEMA_VERSION = 3
+const SCHEMA_VERSION = 4
 const MAX_DEPTH = 32
 const SIDE_CARS = ['-journal', '-wal', '-shm']
 
@@ -89,10 +89,12 @@ async function writeIndex(root, rows, issues) {
         notes TEXT,
         search_text TEXT NOT NULL,
         discovery_text TEXT NOT NULL,
+        updated_at TEXT,
         health TEXT NOT NULL
       );
       CREATE INDEX idx_assets_id ON assets(id);
       CREATE INDEX idx_assets_library ON assets(library);
+      CREATE INDEX idx_assets_updated_at ON assets(updated_at);
       CREATE TABLE tags (
         rel TEXT NOT NULL,
         tag TEXT NOT NULL,
@@ -106,8 +108,8 @@ async function writeIndex(root, rows, issues) {
       PRAGMA user_version = ${SCHEMA_VERSION};
     `)
     const insertAsset = db.prepare(`INSERT INTO assets
-      (rel, id, version, meta, library, category, lifecycle, status, source, name, summary, notes, search_text, discovery_text, health)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      (rel, id, version, meta, library, category, lifecycle, status, source, name, summary, notes, search_text, discovery_text, updated_at, health)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     const insertTag = db.prepare('INSERT OR IGNORE INTO tags (rel, tag) VALUES (?, ?)')
     const insertIssue = db.prepare('INSERT INTO issues (rel, reason) VALUES (?, ?)')
     db.exec('BEGIN')
@@ -139,7 +141,8 @@ async function writeIndex(root, rows, issues) {
           scalar(meta.summary),
           scalar(meta.notes),
           buildSearchText(meta, category),
-          buildSearchText({name:meta.name,summary:meta.summary,status:meta.status}, category),
+          buildSearchText({name:meta.name,summary:meta.summary,notes:meta.notes,status:meta.status,source:meta.source}, category),
+          scalar(meta.updated_at),
           health,
         )
         for (const tag of tagsOf(meta)) {
@@ -538,21 +541,27 @@ export class Catalog {
       const words = input.expand?.(token,true)
       return words?.length ? `(${text} OR ${tagMatch(words)})` : text
     }
-    let order='a.rel ASC', orderParams=[]
+    let order='a.updated_at DESC, a.rel ASC', orderParams=[]
     if (input.groups) {
       // Rank concept matches ahead of records that merely share a common tag.
       const start=params.length
       const concepts=input.groups.map(g=>'('+g.toLowerCase().trim().split(/\s+/).map(matchText).join(' AND ')+')').join(' OR ')
       orderParams=params.slice(start)
-      order=`CASE WHEN (${concepts}) THEN 0 ELSE 1 END, a.rel ASC`
-      const words=[...new Set(input.anyTags.flatMap(t=>input.expand(t)))]
-      where.push(`(${concepts} OR ${tagMatch(words)})`)
+      order=`CASE WHEN (${concepts}) THEN 0 ELSE 1 END, a.updated_at DESC, a.rel ASC`
+      const words=[...new Set((input.anyTags??[]).flatMap(t=>input.expand?input.expand(t):[key(t)]))]
+      if (words.length) where.push(`(${concepts} OR ${tagMatch(words)})`)
+      else where.push(`(${concepts})`)
     }
     if (q !== undefined) {
       if (typeof q !== 'string') throw new TypeError('q 必须是字符串')
       const tokens = q.trim().toLowerCase().split(/\s+/).filter(Boolean)
       for (const token of tokens) {
         where.push(matchText(token))
+      }
+      if (tokens.length && !input.groups) {
+        const nameConds = tokens.map(() => "LOWER(COALESCE(a.name, '')) LIKE ? ESCAPE '\\'").join(' AND ')
+        order = `CASE WHEN (${nameConds}) THEN 0 ELSE 1 END, a.updated_at DESC, a.rel ASC`
+        orderParams = tokens.map(token => `%${escapeLike(token)}%`)
       }
     }
     if (tags !== undefined && tags !== null) {

@@ -265,11 +265,24 @@ function validateConfig(value) {
   const checkRule = (rule, library) => {
     if (!isPlainObject(rule)) fail('STORE_VALIDATION', '规范必须是对象')
     const keys = ['instructions', 'required', ...(library ? ['id', 'name'] : [])].sort()
-    const optional = ['permissions','level','dimensions','seeds','tagPolicy','dedup',...(library?['examples']:[])]
+    const optional = ['permissions','level','dimensions','seeds','tagPolicy','dedup',...(library?['examples']:['allowAgentDirectInbox'])]
     const own = Object.keys(rule).filter(k=>!optional.includes(k)).sort()
     if (hasOwn(rule,'level') && !['none','discover','search','read','propose'].includes(rule.level)) fail('STORE_VALIDATION','权限档位无效')
     if (keys.length !== own.length || keys.some((key, i) => key !== own[i])) {
       fail('STORE_VALIDATION', library ? '库规范字段不完整' : '全局规范字段不完整')
+    }
+    if (!library && hasOwn(rule,'allowAgentDirectInbox') && typeof rule.allowAgentDirectInbox !== 'boolean') {
+      fail('STORE_VALIDATION','收集箱直写策略无效')
+    }
+    if (library && hasOwn(rule,'tagPolicy')) {
+      if (!isPlainObject(rule.tagPolicy) || (hasOwn(rule.tagPolicy,'allowCandidateTags') && rule.tagPolicy.allowCandidateTags !== undefined && typeof rule.tagPolicy.allowCandidateTags !== 'boolean')) {
+        fail('STORE_VALIDATION','库标签策略无效')
+      }
+    }
+    if (library && hasOwn(rule,'dedup')) {
+      if (!isPlainObject(rule.dedup) || (hasOwn(rule.dedup,'enabled') && rule.dedup.enabled !== undefined && typeof rule.dedup.enabled !== 'boolean')) {
+        fail('STORE_VALIDATION','库查重策略无效')
+      }
     }
     validateText(rule.instructions, 4096, 'instructions')
     if (!Array.isArray(rule.required) || rule.required.length > REQUIRED_VALUES.size ||
@@ -724,7 +737,7 @@ async function createAsset(rootDir, rel, relSegments, rawMeta, attachment, prepa
   }
 }
 
-async function updateAsset(rootDir, rel, relSegments, rawMeta, expectedVersion, prepare) {
+async function updateAsset(rootDir, rel, relSegments, rawMeta, expectedVersion, attachment, prepare) {
   const current = await loadAt(rootDir, rel, relSegments)
   if (current.version !== expectedVersion) {
     fail('STORE_CONFLICT', '资产已被修改，version 不匹配')
@@ -735,7 +748,15 @@ async function updateAsset(rootDir, rel, relSegments, rawMeta, expectedVersion, 
       fail('STORE_VALIDATION', `不可通过更新修改系统字段 ${key}`)
     }
   }
-  if (!isDeepStrictEqual(current.meta.evidence, incoming.evidence)) {
+  if (attachment) {
+    if (attachment.evidence !== true) fail('STORE_VALIDATION', '更新只替换元数据，不能添加或替换普通附件')
+    if (hasOwn(incoming, 'evidence')) fail('STORE_VALIDATION', 'evidence 只能由证据检查生成且不可修改')
+    if (current.meta.library !== 'experience') fail('STORE_VALIDATION', '仅经验库支持附加受限证据')
+    if (hasOwn(current.meta, 'evidence')) fail('STORE_VALIDATION', '已有受限证据不可替换')
+    if (current.meta.storage.mode !== 'managed') fail('STORE_VALIDATION', '引用资产不能附加受限证据')
+    if (hasOwn(current.meta, 'entry') || hasOwn(incoming, 'entry')) fail('STORE_VALIDATION', '证据附件不能与入口文件共存')
+    if (attachment.name.toLowerCase() === 'manifest.json') fail('STORE_VALIDATION', '证据附件名不能占用 manifest.json')
+  } else if (!isDeepStrictEqual(current.meta.evidence, incoming.evidence)) {
     fail('STORE_VALIDATION', 'evidence 只能由证据检查生成且不可修改')
   }
 
@@ -745,33 +766,65 @@ async function updateAsset(rootDir, rel, relSegments, rawMeta, expectedVersion, 
   for (const [key, value] of Object.entries(current.meta)) {
     if (!KNOWN_META.has(key) && !hasOwn(incoming, key)) merged[key] = value
   }
-  const finalMeta = normalizeMeta(merged, rel, relSegments)
-  const bytes = serializeMeta(finalMeta)
-  if (bytes.length > MAX_META_BYTES) fail('STORE_TOO_LARGE', '资产元数据超过大小上限')
-  const parsed = parseAssetYaml(bytes, rel, relSegments)
 
+  const assetDir = join(rootDir, ...relSegments)
   const {tmp} = await ensureSystemDirs(rootDir)
-  const temp = await writeTemp(tmp, 'asset', bytes)
+  let stage = null
+  let temp = null
+  let movedEvidence = false
   try {
+    if (attachment) {
+      if (await optionalLstat(join(assetDir, 'evidence'))) {
+        fail('STORE_CONFLICT', '证据目录已存在，不能覆盖')
+      }
+      stage = await mkdtemp(join(tmp, 'evidence-'))
+      const folder = join(stage, 'evidence')
+      await mkdir(folder, {mode: 0o700})
+      const copied = join(folder, attachment.name)
+      await copyVerifiedSource(attachment.source, copied, attachment.digest, MAX_EVIDENCE_BYTES)
+      let info
+      try {
+        info = await inspectEvidence(copied)
+      } catch (error) {
+        fail('STORE_EVIDENCE', `证据检查失败: ${error?.message ?? '未知错误'}`, {cause: error})
+      }
+      if (!isPlainObject(info)) fail('STORE_VALIDATION', '证据检查结果必须是对象')
+      merged.evidence = info
+    }
+    const finalMeta = normalizeMeta(merged, rel, relSegments)
+    const bytes = serializeMeta(finalMeta)
+    if (bytes.length > MAX_META_BYTES) fail('STORE_TOO_LARGE', '资产元数据超过大小上限')
+    const parsed = parseAssetYaml(bytes, rel, relSegments)
+    temp = await writeTemp(tmp, 'asset', bytes)
     const latest = await loadAt(rootDir, rel, relSegments)
     if (latest.version !== expectedVersion) {
       fail('STORE_CONFLICT', '资产已被修改，version 不匹配')
     }
-    const assetDir = join(rootDir, ...relSegments)
+    if (attachment) {
+      if (await optionalLstat(join(assetDir, 'evidence'))) {
+        fail('STORE_CONFLICT', '证据目录已存在，不能覆盖')
+      }
+      await rename(join(stage, 'evidence'), join(assetDir, 'evidence'))
+      movedEvidence = true
+    }
     if (prepare) await prepare(sha256(bytes))
     await rename(temp, join(assetDir, 'asset.yaml'))
+    movedEvidence = false
+    return {meta: parsed, rel: rel, version: sha256(bytes)}
   } catch (error) {
+    if (movedEvidence) await rm(join(assetDir, 'evidence'), {recursive: true, force: true}).catch(() => {})
     if (error instanceof StoreError) throw error
     throw mapFs(error, '提交资产元数据')
   } finally {
-    await rm(temp, {force: true}).catch(() => {})
+    if (temp) await rm(temp, {force: true}).catch(() => {})
+    if (stage) await rm(stage, {recursive: true, force: true}).catch(() => {})
   }
-  return {meta: parsed, rel: rel, version: sha256(bytes)}
 }
 
 /**
  * Create an asset (version absent; never overwrites), or compare-and-replace
- * metadata (version = raw manifest SHA-256). Attachments are create-only.
+ * metadata (version = raw manifest SHA-256). Attachments are create-only,
+ * except experience drafts may attach an evidence ZIP when promoted.
  */
 export async function publish(root, input, prepare) {
   if (!isPlainObject(input)) fail('STORE_VALIDATION', 'publish 参数必须是对象')
@@ -788,19 +841,40 @@ export async function publish(root, input, prepare) {
     fail('STORE_VALIDATION', 'version 必须是原始 SHA-256 十六进制值')
   }
   const attachment = validateAttachment(input.attachment)
-  if (version !== undefined && attachment !== undefined) {
-    fail('STORE_VALIDATION', '更新只替换元数据，不能添加或替换附件')
+  if (version !== undefined && attachment !== undefined && attachment.evidence !== true) {
+    fail('STORE_VALIDATION', '更新只替换元数据，不能添加或替换普通附件')
   }
   // One writer per root: serializes create/update CAS and prevents a category
   // from racing from "directory" to "asset package" under another publish.
   const key = `${rootDir}\0asset`
   return withLock(key, () => version === undefined
     ? createAsset(rootDir, rel, relSegments, input.meta, attachment, prepare)
-    : updateAsset(rootDir, rel, relSegments, input.meta, version, prepare))
+    : updateAsset(rootDir, rel, relSegments, input.meta, version, attachment, prepare))
 }
 
 // A single writer per root, including distinct service instances in this process.
 export const serializeRoot = (root,fn) => withLock(`${root}\0service`,fn)
+const PENDING_BYTES = 4 * 1024 * 1024
+export async function readPending(root) {
+  const rootDir = await safeRoot(root)
+  const sysPath = join(rootDir, '.system')
+  if (!await optionalLstat(sysPath)) return []
+  const system = await childDirectory(rootDir, '.system', {canonical: true})
+  const file = join(system, 'pending.json')
+  if (!await optionalLstat(file)) return []
+  const data = JSON.parse(decodeText(await readRegularBytes(file, PENDING_BYTES, {label: 'pending.json', baseDir: system})))
+  if (!Array.isArray(data)) fail('STORE_VALIDATION', '待确认提案缓存格式无效')
+  return data
+}
+export async function savePending(root, list) {
+  if (!Array.isArray(list)) fail('STORE_VALIDATION', '待确认提案列表必须是数组')
+  const {system, tmp} = await ensureSystemDirs(await safeRoot(root))
+  const bytes = Buffer.from(JSON.stringify(list))
+  if (bytes.length > PENDING_BYTES) fail('STORE_TOO_LARGE', '待确认提案过大')
+  const temp = await writeTemp(tmp, 'pending', bytes)
+  try { await rename(temp, join(system, 'pending.json')) }
+  finally { await rm(temp, {force: true}).catch(() => {}) }
+}
 const TAG_BYTES = 8 * 1024 * 1024
 async function writeTags(root, record) {
   const {system,tmp}=await ensureSystemDirs(await safeRoot(root))

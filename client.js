@@ -48,7 +48,7 @@
       'review.create': '同意新建', 'review.alias_of': '设为已有标签别名', 'review.remove': '移除', 'review.target': '选择标准标签',
       'review.reason': '分类理由', 'review.similar': '相似资产', 'review.candidates': '候选标签 · 与资产一起确认',
       'setup.rootLabel': '资产根目录（绝对路径）',
-      'setup.rootPlaceholder': '/Users/you/Documents/LocalAssets',
+      'setup.rootPlaceholder': '/Users/you/LocalAssets',
       'setup.rootHint': '必须是本机真实存在、且当前用户可读写的绝对目录。空目录会被初始化为新的资产根；已有资产根会直接接入。',
       'setup.rootRequired': '请先填写资产根目录的绝对路径。',
       'setup.submit': '初始化并连接',
@@ -122,7 +122,11 @@
       'detail.restore': '恢复到收集箱',
       'detail.promote': '转为正式资产',
       'detail.promoteHint': '转为正式资产会按当前库的规则校验必填项。',
-      'detail.experiencePromoteBlocked': '请新建带日志 ZIP 的记录，核对后归档草稿',
+      'detail.experiencePromoteBlocked': '填入 DSH 日志 ZIP 的本地绝对路径后，可发起转正提案并附加受限证据。',
+      'detail.promoteEvidenceLabel': '转正并附加日志 ZIP',
+      'detail.promoteEvidencePlaceholder': '/Users/you/path/to/session.zip',
+      'detail.promoteEvidenceNeedZip': '请输入 .zip 格式的 DSH 日志包绝对路径。',
+      'detail.promoteWithEvidence': '附 ZIP 转正',
       'detail.working': '正在生成提案…',
       'detail.archiveHint': '归档后资产仍保留在本地，可随时恢复到收集箱。',
       'detail.restoreHint': '恢复后资产回到收集箱，不会自动对 Agent 可见。',
@@ -292,7 +296,7 @@
       'create.planError': '生成提案失败：{message}',
       'rules.title': '规则配置',
       'rules.desc': '分别维护全局与各资产库的规则说明、必填项、推荐维度与种子，以及候选标签和查重策略。',
-      'rules.effectiveNote': '必填项、推荐维度与种子由全局与各库合并去重；候选标签与查重开关在任一层开启即生效。',
+      'rules.effectiveNote': '必填项、推荐维度与种子由全局与各库合并去重；单库候选标签与查重策略可继承全局、强制开启或强制关闭。',
       'rules.globalName': '全局规则',
       'rules.globalDesc': '所有资产库共享的规则说明、基础必填项与推荐配置。',
       'rules.builtinBadge': '内置库',
@@ -317,10 +321,13 @@
       'rules.strict': '按库严格隔离',
       'rules.candidates': '允许 Agent 提议新标签',
       'rules.dedup': '提案前强制跨库查重',
+      'rules.directInbox': '允许 Agent 直接写入收集箱（inbox）',
+      'rules.directInboxHint': '开启后，Agent 新建的收集箱草稿会直接落盘；正式入库、修改、归档和词表变更仍需人工确认。',
+      'rules.inherit': '继承全局',
       'rules.tree': '跨库判定顺序与易混边界 · 命中即停',
       'rules.compare': '对比新版推荐说明',
       'rules.adopt': '采用推荐说明',
-      'rules.limits': '推荐 3～5 个，不凑数。单次最多新增 2 个，可见标准标签不足 30 个时放宽至 4 个。',
+      'rules.limits': '推荐 3～5 个，不凑数。单次最多新增 2 个，已引用的可见标准标签不足 30 个时放宽至 4 个。',
       'rules.invalidatedNote': '保存规则会使所有待确认提案失效，需要重新生成。',
       'rules.save': '保存规则',
       'rules.saveWorking': '正在保存…',
@@ -365,7 +372,16 @@
       'common.unknown': '未知错误',
       'common.dismiss': '关闭提示',
       'common.optional': '可选',
-      'common.notSet': '—'
+      'common.notSet': '—',
+      'dock.title': '本地资产待确认提案（{n}）',
+      'dock.confirm': '确认提交',
+      'dock.detail': '查看详情',
+      'dock.reject': '放弃',
+      'dock.refresh': '刷新',
+      'dock.more': '还有 {n} 条待处理',
+      'dock.committed': '已提交「{name}」',
+      'dock.rejected': '已放弃「{name}」',
+      'dock.error': '操作失败：{message}'
     },
     en: {
       'app.title': 'Local Assets',
@@ -399,7 +415,7 @@
       'review.create': 'Create tag', 'review.alias_of': 'Alias of existing tag', 'review.remove': 'Remove', 'review.target': 'Select canonical tag',
       'review.reason': 'Classification', 'review.similar': 'Similar assets', 'review.candidates': 'Suggested tags · confirm with asset',
       'setup.rootLabel': 'Asset root directory (absolute path)',
-      'setup.rootPlaceholder': '/Users/you/Documents/LocalAssets',
+      'setup.rootPlaceholder': '/Users/you/LocalAssets',
       'setup.rootHint': 'Must be a real absolute directory on this computer that you can read and write. An empty folder is initialized as a new asset root; an existing root is connected as is.',
       'setup.rootRequired': 'Enter the absolute path of the asset root first.',
       'setup.submit': 'Initialize and connect',
@@ -473,7 +489,11 @@
       'detail.restore': 'Restore to inbox',
       'detail.promote': 'Promote to active',
       'detail.promoteHint': 'Promoting checks the required fields of this library\'s effective rules.',
-      'detail.experiencePromoteBlocked': 'Create a new record with a log ZIP, verify it, then archive this draft.',
+      'detail.experiencePromoteBlocked': 'Enter the absolute local path of a DSH log ZIP to propose promoting this draft with restricted evidence.',
+      'detail.promoteEvidenceLabel': 'Attach log ZIP to promote',
+      'detail.promoteEvidencePlaceholder': '/Users/you/path/to/session.zip',
+      'detail.promoteEvidenceNeedZip': 'Enter the absolute path of a .zip DSH log archive.',
+      'detail.promoteWithEvidence': 'Promote with ZIP',
       'detail.working': 'Preparing proposal…',
       'detail.archiveHint': 'Archived assets stay on disk and can be restored to the inbox at any time.',
       'detail.restoreHint': 'Restored assets return to the inbox and are not immediately visible to agents.',
@@ -643,7 +663,7 @@
       'create.planError': 'Could not prepare proposal: {message}',
       'rules.title': 'Rule settings',
       'rules.desc': 'Maintain rule guidance, required fields, suggested dimensions and seeds, candidate tags and duplicate checks for the global scope and each library.',
-      'rules.effectiveNote': 'Required fields, suggested dimensions and seeds merge and deduplicate across global and library rules; candidate tags and duplicate checks apply when enabled at either level.',
+      'rules.effectiveNote': 'Required fields, suggested dimensions and seeds merge and deduplicate across global and library rules; library candidate-tag and duplicate-check settings can inherit global, force on, or force off.',
       'rules.globalName': 'Global rules',
       'rules.globalDesc': 'Rule guidance, base required fields and suggestions shared by every library.',
       'rules.builtinBadge': 'Built-in',
@@ -668,10 +688,13 @@
       'rules.strict': 'Strictly isolate per library',
       'rules.candidates': 'Allow agents to suggest new tags',
       'rules.dedup': 'Require cross-library duplicate checks before proposals',
+      'rules.directInbox': 'Allow agents to write directly to inbox',
+      'rules.directInboxHint': 'When enabled, new inbox drafts proposed by agents save directly; active assets, edits, archives and vocabulary changes still require confirmation.',
+      'rules.inherit': 'Inherit global',
       'rules.tree': 'Cross-library classification order and boundaries · first match wins',
       'rules.compare': 'Compare recommended guidance',
       'rules.adopt': 'Use recommended guidance',
-      'rules.limits': 'Aim for 3–5 relevant tags. Add at most 2 new tags, or 4 when fewer than 30 canonical tags are visible.',
+      'rules.limits': 'Aim for 3–5 relevant tags. Add at most 2 new tags, or 4 when fewer than 30 referenced canonical tags are visible.',
       'rules.invalidatedNote': 'Saving rules invalidates every pending proposal, which must be prepared again.',
       'rules.save': 'Save rules',
       'rules.saveWorking': 'Saving…',
@@ -716,8 +739,22 @@
       'common.unknown': 'Unknown error',
       'common.dismiss': 'Dismiss notification',
       'common.optional': 'optional',
-      'common.notSet': '—'
+      'common.notSet': '—',
+      'dock.title': 'Pending local asset proposals ({n})',
+      'dock.confirm': 'Confirm',
+      'dock.detail': 'Details',
+      'dock.reject': 'Discard',
+      'dock.refresh': 'Refresh',
+      'dock.more': '{n} more pending',
+      'dock.committed': 'Committed “{name}”',
+      'dock.rejected': 'Discarded “{name}”',
+      'dock.error': 'Action failed: {message}'
     }
+  }
+
+  var refreshListeners = new Set()
+  function notifyCatalogChanged() {
+    refreshListeners.forEach(function (fn) { try { fn() } catch (_) {} })
   }
 
   /* ------------------------------------------------------------------ */
@@ -961,14 +998,21 @@
   function ruleTagPolicy(rule) {
     var tp = (rule && rule.tagPolicy) || {}
     return {
-      allowCandidateTags: rule && rule.id ? tp.allowCandidateTags === true : tp.allowCandidateTags !== false,
+      allowCandidateTags: rule && rule.id
+        ? (typeof tp.allowCandidateTags === 'boolean' ? tp.allowCandidateTags : null)
+        : tp.allowCandidateTags !== false,
       visibility: tp.visibility === 'strict_per_library' ? 'strict_per_library' : 'shared_vocabulary_isolated_stats'
     }
   }
   function ruleDedupEnabled(rule) {
     var enabled = rule && rule.dedup && rule.dedup.enabled
-    return rule && rule.id ? enabled === true : enabled !== false
+    return rule && rule.id ? (typeof enabled === 'boolean' ? enabled : null) : enabled !== false
   }
+  function effectiveBool(libVal, globalVal) {
+    return typeof libVal === 'boolean' ? libVal : !!globalVal
+  }
+  function triValue(v) { return v === true ? 'on' : (v === false ? 'off' : 'inherit') }
+  function parseTriValue(s) { return s === 'on' ? true : (s === 'off' ? false : null) }
   function ruleList(value) {
     return normalizeTags(typeof value === 'string' ? value.split(/[,，、]/) : value)
   }
@@ -983,13 +1027,15 @@
         dimensions: ruleList(r.dimensions || []),
         seeds: ruleList(r.seeds || []),
         tagPolicy: { allowCandidateTags: tp.allowCandidateTags, visibility: tp.visibility },
-        dedup: { enabled: ruleDedupEnabled(r) }
+        dedup: { enabled: ruleDedupEnabled(r) },
+        allowAgentDirectInbox: r.allowAgentDirectInbox === true
       }
     }
   }
   function buildLibraryRulePayload(rule, configVersion) {
     var r = rule || {}
     var tp = ruleTagPolicy(r)
+    var dedup = ruleDedupEnabled(r)
     return {
       configVersion: configVersion,
       library: {
@@ -998,8 +1044,8 @@
         required: normalizeRequired(r.required),
         dimensions: ruleList(r.dimensions || []),
         seeds: ruleList(r.seeds || []),
-        tagPolicy: { allowCandidateTags: tp.allowCandidateTags },
-        dedup: { enabled: ruleDedupEnabled(r) }
+        tagPolicy: { allowCandidateTags: typeof tp.allowCandidateTags === 'boolean' ? tp.allowCandidateTags : null },
+        dedup: { enabled: typeof dedup === 'boolean' ? dedup : null }
       }
     }
   }
@@ -1065,6 +1111,7 @@
     buildLibraryRulePayload: buildLibraryRulePayload,
     ruleTagPolicy: ruleTagPolicy,
     ruleDedupEnabled: ruleDedupEnabled,
+    effectiveBool: effectiveBool,
     diffMeta: diffMeta,
     parseJsonObject: parseJsonObject
   }
@@ -1384,6 +1431,7 @@
       var [retry, setRetry] = useState(0)
       var [busy, setBusy] = useState(null)
       var [opError, setOpError] = useState(null)
+      var [evidencePath, setEvidencePath] = useState('')
       var moundedRef = useRef(true)
       useEffect(function () {
         moundedRef.current = true
@@ -1423,12 +1471,23 @@
       var title = meta ? meta.name : t('detail.title')
       var lib = meta ? catalogLibraries(catalog).filter(function (l) { return l.id === meta.library })[0] : null
 
+      var needsEvidence = !!(meta && meta.lifecycle === 'inbox' && meta.library === 'experience' && !meta.evidence)
       async function runOp(op) {
         if (!meta || busy) return
+        var input = { op: op, id: meta.id, version: data.version }
+        if (op === 'promote' && needsEvidence) {
+          var zipPath = trimStr(evidencePath)
+          if (!zipPath || !/\.zip$/i.test(zipPath)) {
+            setOpError(t('detail.promoteEvidenceNeedZip'))
+            return
+          }
+          input.sourceFile = zipPath
+          input.evidence = true
+        }
         setBusy(op)
         setOpError(null)
         try {
-          var res = await dispatch('plan', { op: op, id: meta.id, version: data.version })
+          var res = await dispatch('plan', input)
           setBusy(null)
           props.onProposal(res)
         } catch (err) {
@@ -1453,7 +1512,7 @@
         footer = h(React.Fragment, null,
           meta.lifecycle !== 'archived' ? h(Button, { icon: 'archive', busy: busy === 'archive', disabled: !!busy, onClick: function () { runOp('archive') }, title: t('detail.archiveHint') }, t('detail.archive')) : null,
           meta.lifecycle === 'archived' ? h(Button, { icon: 'inbox', busy: busy === 'restore', disabled: !!busy, onClick: function () { runOp('restore') }, title: t('detail.restoreHint') }, t('detail.restore')) : null,
-          (meta.lifecycle === 'inbox' && !(meta.library === 'experience' && !meta.evidence)) ? h(Button, { icon: 'arrowUp', busy: busy === 'promote', disabled: !!busy, onClick: function () { runOp('promote') }, title: t('detail.promoteHint') }, t('detail.promote')) : null,
+          meta.lifecycle === 'inbox' ? h(Button, { icon: 'arrowUp', busy: busy === 'promote', disabled: !!busy, onClick: function () { runOp('promote') }, title: t('detail.promoteHint') }, needsEvidence ? t('detail.promoteWithEvidence') : t('detail.promote')) : null,
           h(Button, { icon: 'edit', variant: 'primary', disabled: !!busy, onClick: function () { props.onEdit({ meta: meta, rel: data.rel, version: data.version }) } }, t('detail.edit')))
       }
 
@@ -1495,7 +1554,10 @@
           h('div', { className: 'la-detail-tags' },
           meta.tags && meta.tags.length ? meta.tags.map(function (tag) { return h(TagPill, { key: tag }, tag) }) : h('span', { className: 'la-value-empty' }, t('detail.noTags'))),
           meta.lifecycle === 'archived' ? h('p', { className: 'la-inline-hint' }, h(Icon, { name: 'info', size: 14 }), t('detail.archiveHint')) : null,
-          (meta.lifecycle === 'inbox' && meta.library === 'experience' && !meta.evidence) ? h('p', { className: 'la-inline-hint', 'data-promote-blocked': 'true' }, h(Icon, { name: 'info', size: 14 }), t('detail.experiencePromoteBlocked')) : null,
+          needsEvidence ? h('div', { className: 'la-promote-evidence' },
+            h('p', { className: 'la-inline-hint', 'data-promote-blocked': 'true' }, h(Icon, { name: 'info', size: 14 }), t('detail.experiencePromoteBlocked')),
+            h('label', { className: 'la-promote-evidence-label', htmlFor: 'la-promote-evidence-path' }, t('detail.promoteEvidenceLabel')),
+            h('input', { id: 'la-promote-evidence-path', className: 'la-input la-mono', type: 'text', value: evidencePath, placeholder: t('detail.promoteEvidencePlaceholder'), onChange: function (e) { setEvidencePath(e.target.value); if (opError) setOpError(null) }, autoComplete: 'off', spellCheck: 'false' })) : null,
           h('section', { className: 'la-detail-section' },
             h('h3', { className: 'la-section-title' }, t('detail.notes')),
             h('p', { className: 'la-detail-notes' + (meta.notes ? '' : ' la-value-empty') }, meta.notes || t('detail.noNotes'))),
@@ -2191,7 +2253,8 @@
             h('div', { className: 'la-rule-row la-rule-row-split' },
               h('div', null, h('span', { className: 'la-rule-label' }, t('rules.required')), h('div', { className: 'la-rule-value' }, h(RequiredList, { required: global.required }))),
               h('div', null, h('span', { className: 'la-rule-label' }, t('rules.candidates')), h('div', { className: 'la-rule-value' }, t(gTp.allowCandidateTags ? 'rules.on' : 'rules.off'))),
-              h('div', null, h('span', { className: 'la-rule-label' }, t('rules.dedup')), h('div', { className: 'la-rule-value' }, t(gDedup ? 'rules.on' : 'rules.off')))))),
+              h('div', null, h('span', { className: 'la-rule-label' }, t('rules.dedup')), h('div', { className: 'la-rule-value' }, t(gDedup ? 'rules.on' : 'rules.off'))),
+              h('div', null, h('span', { className: 'la-rule-label' }, t('rules.directInbox')), h('div', { className: 'la-rule-value' }, t(global.allowAgentDirectInbox ? 'rules.on' : 'rules.off')))))),
         h('div', { className: 'la-rule-grid' }, libs.map(function (lib) {
           var tone = LIBRARY_TONES[lib.id] || 'neutral'
           var builtin = BUILTIN_LIBRARIES.indexOf(lib.id) >= 0
@@ -2199,8 +2262,8 @@
           var req = effectiveRequired(lib, global)
           var dimensions = normalizeTags((global.dimensions || []).concat(lib.dimensions || []))
           var seeds = normalizeTags((global.seeds || []).concat(lib.seeds || []))
-          var candidates = gTp.allowCandidateTags || libTp.allowCandidateTags
-          var dedup = gDedup || ruleDedupEnabled(lib)
+          var candidates = effectiveBool(libTp.allowCandidateTags, gTp.allowCandidateTags)
+          var dedup = effectiveBool(ruleDedupEnabled(lib), gDedup)
           return h('article', { className: 'la-rule-card', key: lib.id },
             h('div', { className: 'la-rule-head' },
               h('div', { className: 'la-rule-title-wrap' },
@@ -2230,6 +2293,7 @@
           required: normalizeRequired(base.required),
           tagPolicy: { allowCandidateTags: tp.allowCandidateTags, visibility: tp.visibility },
           dedup: { enabled: ruleDedupEnabled(base) },
+          allowAgentDirectInbox: base.allowAgentDirectInbox === true,
           dimensions: (base.dimensions || []).join(', '),
           seeds: (base.seeds || []).join(', ')
         }
@@ -2270,7 +2334,8 @@
           dimensions: form.dimensions,
           seeds: form.seeds,
           tagPolicy: form.tagPolicy,
-          dedup: form.dedup
+          dedup: form.dedup,
+          allowAgentDirectInbox: form.allowAgentDirectInbox
         }
         var payload
         if (isGlobal) payload = buildGlobalRulePayload(rule, props.catalog.configVersion)
@@ -2317,8 +2382,19 @@
               h('select', { id: 'la-r-visibility', className: 'la-select', value: form.tagPolicy.visibility, onChange: function (e) { setPolicy('visibility', e.target.value) } },
                 h('option', { value: 'shared_vocabulary_isolated_stats' }, t('rules.shared')),
                 h('option', { value: 'strict_per_library' }, t('rules.strict')))) : null,
-            h(Switch, { id: 'la-candidates', label: t('rules.candidates'), checked: !!form.tagPolicy.allowCandidateTags, onChange: function (v) { setPolicy('allowCandidateTags', v) } }),
-            h(Switch, { id: 'la-dedup', label: t('rules.dedup'), checked: !!form.dedup.enabled, onChange: setDedup }))),
+            isGlobal ? h(Switch, { id: 'la-candidates', label: t('rules.candidates'), checked: !!form.tagPolicy.allowCandidateTags, onChange: function (v) { setPolicy('allowCandidateTags', v) } }) : h(Field, { id: 'la-candidates', label: t('rules.candidates'), htmlFor: 'la-candidates' },
+              h('select', { id: 'la-candidates', className: 'la-select', value: triValue(form.tagPolicy.allowCandidateTags), onChange: function (e) { setPolicy('allowCandidateTags', parseTriValue(e.target.value)) } },
+                h('option', { value: 'inherit' }, t('rules.inherit')),
+                h('option', { value: 'on' }, t('rules.on')),
+                h('option', { value: 'off' }, t('rules.off')))),
+            isGlobal ? h(Switch, { id: 'la-dedup', label: t('rules.dedup'), checked: !!form.dedup.enabled, onChange: setDedup }) : h(Field, { id: 'la-dedup', label: t('rules.dedup'), htmlFor: 'la-dedup' },
+              h('select', { id: 'la-dedup', className: 'la-select', value: triValue(form.dedup.enabled), onChange: function (e) { setDedup(parseTriValue(e.target.value)) } },
+                h('option', { value: 'inherit' }, t('rules.inherit')),
+                h('option', { value: 'on' }, t('rules.on')),
+                h('option', { value: 'off' }, t('rules.off')))),
+            isGlobal ? h('div', { className: 'la-rule-direct-inbox' },
+              h(Switch, { id: 'la-direct-inbox', label: t('rules.directInbox'), checked: !!form.allowAgentDirectInbox, onChange: function (v) { set('allowAgentDirectInbox', v) } }),
+              h('p', { className: 'la-form-help' }, t('rules.directInboxHint'))) : null)),
         h('p', { className: 'la-form-note' }, h(Icon, { name: 'info', size: 14 }), h('span', null, isGlobal ? t('rules.globalDesc') : t('rules.editDesc'))))
       var title = t(isGlobal ? 'rules.editGlobalTitle' : 'rules.editLibraryTitle')
       var subtitle = isGlobal ? t('rules.globalDesc') : (libLabel(base) + ' · ' + t('rules.editDesc'))
@@ -2360,10 +2436,10 @@
         }, tone === 'error' ? 8000 : 5000)
       }
 
-      async function load(initial) {
+      async function load(initial, silent) {
         var seq = ++seqRef.current
         if (initial) setBoot({ status: 'loading', error: null })
-        else setRefreshing(true)
+        else if (!silent) setRefreshing(true)
         try {
           var res = await dispatch('catalog', {})
           if (!aliveRef.current || seq !== seqRef.current) return
@@ -2371,47 +2447,69 @@
           setBoot(res && res.configured ? { status: 'ready', error: null } : { status: 'setup', error: null })
         } catch (err) {
           if (!aliveRef.current || seq !== seqRef.current) return
+          if (silent) return
           if (initial || !catalogRef.current) setBoot({ status: 'error', error: formatError(err) })
           else pushToast('error', t('toast.catalogError', { message: formatError(err) }))
         } finally {
-          if (aliveRef.current && seq === seqRef.current) setRefreshing(false)
+          if (aliveRef.current && seq === seqRef.current && !silent) setRefreshing(false)
         }
       }
       async function reload() {
-        await load(false)
+        await load(false, false)
         if (aliveRef.current) setRefreshKey(function (k) { return k + 1 })
       }
       useEffect(function () {
         aliveRef.current = true
-        load(true)
+        load(true, false)
+        var onBus = function () { if (aliveRef.current) load(false, true) }
+        refreshListeners.add(onBus)
+        var onFocus = function () {
+          if (aliveRef.current && (typeof document === 'undefined' || !document.hidden)) load(false, true)
+        }
+        var hasWin = typeof window !== 'undefined' && typeof window.addEventListener === 'function'
+        var hasDoc = typeof document !== 'undefined' && typeof document.addEventListener === 'function'
+        if (hasWin) window.addEventListener('focus', onFocus)
+        if (hasDoc) document.addEventListener('visibilitychange', onFocus)
+        var timer = typeof setInterval === 'function' ? setInterval(function () {
+          if (aliveRef.current && (typeof document === 'undefined' || !document.hidden)) load(false, true)
+        }, 15000) : null
+        if (timer && typeof timer.unref === 'function') timer.unref()
         return function () {
           aliveRef.current = false
           seqRef.current++
+          refreshListeners.delete(onBus)
+          if (hasWin && typeof window.removeEventListener === 'function') window.removeEventListener('focus', onFocus)
+          if (hasDoc && typeof document.removeEventListener === 'function') document.removeEventListener('visibilitychange', onFocus)
+          if (timer && typeof clearInterval === 'function') clearInterval(timer)
           if (toastTimer.current) clearTimeout(toastTimer.current)
         }
       }, [])
 
-      function openProposalFromDetail(res) { setDetailId(null); setProposal(res) }
+      function openProposalFromDetail(res) { setDetailId(null); setProposal(res); notifyCatalogChanged() }
       function handleCommitted(res, p) {
         setProposal(null)
         var indexed = !!(res && res.indexed)
         pushToast(indexed ? 'success' : 'info', t(indexed ? 'proposal.committedIndexed' : 'proposal.committedPending', { name: proposalDisplayName(p) }))
+        notifyCatalogChanged()
         reload()
       }
       function handleRejected() {
         setProposal(null)
         pushToast('info', t('proposal.rejected'))
+        notifyCatalogChanged()
         reload()
       }
       async function handleLibrarySaved(kind, id, name) {
         setLibraryState(null)
         pushToast('success', t(kind === 'rename' ? 'library.savedRename' : 'library.savedAdd', { name: name }))
+        notifyCatalogChanged()
         await reload()
         if (aliveRef.current && kind === 'add' && id) setFocusLibrary(id)
       }
       async function handleRuleSaved() {
         setRuleState(null)
         pushToast('success', t('rules.saved'))
+        notifyCatalogChanged()
         await reload()
       }
       async function submitSetup(e) {
@@ -2548,6 +2646,112 @@
         h(ToastRegion, { toast: toast, onDismiss: function () { setToast(null) } }))
     }
 
+    function ProposalDock() {
+      React.useSyncExternalStore(localeStore.subscribe, localeStore.getSnapshot)
+      var [catalog, setCatalog] = useState(null)
+      var [busy, setBusy] = useState(null)
+      var [note, setNote] = useState(null)
+      var [openProposal, setOpenProposal] = useState(null)
+      var aliveRef = useRef(true)
+      var seqRef = useRef(0)
+
+      async function refresh() {
+        var seq = ++seqRef.current
+        try {
+          var res = await dispatch('catalog', {})
+          if (!aliveRef.current || seq !== seqRef.current) return
+          setCatalog(res)
+        } catch (_) { /* silent background poll */ }
+      }
+
+      useEffect(function () {
+        aliveRef.current = true
+        refresh()
+        var onBus = function () { if (aliveRef.current) refresh() }
+        refreshListeners.add(onBus)
+        var onFocus = function () {
+          if (aliveRef.current && (typeof document === 'undefined' || !document.hidden)) refresh()
+        }
+        var hasWin = typeof window !== 'undefined' && typeof window.addEventListener === 'function'
+        var hasDoc = typeof document !== 'undefined' && typeof document.addEventListener === 'function'
+        if (hasWin) window.addEventListener('focus', onFocus)
+        if (hasDoc) document.addEventListener('visibilitychange', onFocus)
+        var timer = typeof setInterval === 'function' ? setInterval(function () {
+          if (aliveRef.current && (typeof document === 'undefined' || !document.hidden)) refresh()
+        }, 10000) : null
+        if (timer && typeof timer.unref === 'function') timer.unref()
+        return function () {
+          aliveRef.current = false
+          seqRef.current++
+          refreshListeners.delete(onBus)
+          if (hasWin && typeof window.removeEventListener === 'function') window.removeEventListener('focus', onFocus)
+          if (hasDoc && typeof document.removeEventListener === 'function') document.removeEventListener('visibilitychange', onFocus)
+          if (timer && typeof clearInterval === 'function') clearInterval(timer)
+        }
+      }, [])
+
+      var pending = catalog && catalog.configured && Array.isArray(catalog.pending) ? catalog.pending : []
+      if (!pending.length && !openProposal && !note) return null
+      var p = pending[0] || null
+      var lib = p && p.after && p.after.library ? libraryName(catalog, p.after.library) : (p && p.before && p.before.library ? libraryName(catalog, p.before.library) : '')
+      var tags = p && p.after && Array.isArray(p.after.tags) ? p.after.tags : []
+
+      async function act(kind) {
+        if (!p || busy) return
+        setBusy(kind); setNote(null)
+        try {
+          if (kind === 'commit') await dispatch('commit', { token: p.token })
+          else await dispatch('reject', { token: p.token })
+          if (!aliveRef.current) return
+          setNote({ tone: 'ok', text: t(kind === 'commit' ? 'dock.committed' : 'dock.rejected', { name: proposalDisplayName(p) }) })
+          notifyCatalogChanged()
+          await refresh()
+        } catch (err) {
+          if (!aliveRef.current) return
+          setNote({ tone: 'err', text: t('dock.error', { message: formatError(err) }) })
+        } finally {
+          if (aliveRef.current) setBusy(null)
+        }
+      }
+
+      return h(React.Fragment, null,
+        p ? h('div', { className: 'la-dock', role: 'region', 'aria-label': t('dock.title', { n: pending.length }) },
+          h('div', { className: 'la-dock-head' },
+            h(Badge, { tone: 'amber', small: true }, t('dock.title', { n: pending.length })),
+            pending.length > 1 ? h('span', { className: 'la-dock-more' }, t('dock.more', { n: pending.length - 1 })) : null,
+            h('span', { className: 'la-flex-spacer' }),
+            h('button', { type: 'button', className: 'la-dock-link', onClick: refresh, disabled: !!busy }, t('dock.refresh'))),
+          h('div', { className: 'la-dock-body' },
+            h(Badge, { tone: OP_TONES[p.op] || 'neutral', small: true }, t('op.' + p.op)),
+            lib ? h('span', { className: 'la-dock-lib' }, lib) : null,
+            h('span', { className: 'la-dock-name' }, proposalDisplayName(p)),
+            tags.length ? h('span', { className: 'la-dock-tags' }, tags.slice(0, 4).join(' · ')) : null),
+          h('div', { className: 'la-dock-actions' },
+            h(Button, { size: 'sm', variant: 'primary', icon: 'check', busy: busy === 'commit', disabled: !!busy || isProposalExpired(p), onClick: function () { act('commit') } }, t('dock.confirm')),
+            h(Button, { size: 'sm', variant: 'secondary', disabled: !!busy, onClick: function () { setOpenProposal(p) } }, t('dock.detail')),
+            h(Button, { size: 'sm', variant: 'ghost-danger', disabled: !!busy, onClick: function () { act('reject') } }, t('dock.reject'))),
+          note ? h('p', { className: 'la-dock-note ' + (note.tone === 'err' ? 'la-dock-note-err' : 'la-dock-note-ok'), role: 'status' }, note.text) : null)
+          : (note ? h('div', { className: 'la-dock la-dock-compact', role: 'status' }, h('span', { className: note.tone === 'err' ? 'la-dock-note-err' : 'la-dock-note-ok' }, note.text)) : null),
+        openProposal ? h(ProposalDialog, {
+          key: openProposal.token,
+          catalog: catalog,
+          proposal: openProposal,
+          onClose: function () { setOpenProposal(null); refresh() },
+          onCommitted: function (_res, prop) {
+            setOpenProposal(null)
+            setNote({ tone: 'ok', text: t('dock.committed', { name: proposalDisplayName(prop) }) })
+            notifyCatalogChanged()
+            refresh()
+          },
+          onRejected: function (prop) {
+            setOpenProposal(null)
+            setNote({ tone: 'ok', text: t('dock.rejected', { name: proposalDisplayName(prop) }) })
+            notifyCatalogChanged()
+            refresh()
+          }
+        }) : null)
+    }
+
     /* ---------------- plugin registration ---------------- */
     function insertStyles() {
       if (typeof document === 'undefined' || !document.head) return function () {}
@@ -2576,6 +2780,15 @@
         label: function () { return ctx.locale.bind(LOCALE_NS)('app.title') }
       }, function AssetIcon(props) {
         return h(Icon, { name: 'box', size: props.size })
+      })
+    })
+    ctx.slots.inject('conversation.input.dock', function () {
+      return ctx.slots.register({
+        name: 'conversation.input.dock',
+        id: NS + '-proposals-dock',
+        order: 48
+      }, function ProposalsDock() {
+        return h(ProposalDock)
       })
     })
     return {}
@@ -2837,6 +3050,23 @@
 .la-review-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0;overflow-wrap:anywhere}
 .la-review-row .la-v-search{flex:1 1 200px;min-width:0}
 .la-rule-card summary,.la-form-section summary{cursor:pointer;font-weight:500}
+.la-rule-direct-inbox{grid-column:1 / -1;display:flex;flex-direction:column;gap:4px}
+.la-promote-evidence{margin-top:10px;display:flex;flex-direction:column;gap:6px}
+.la-promote-evidence-label{font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary)}
+.la-dock{margin-block-end:8px;padding:10px 12px;border-radius:12px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);display:flex;flex-direction:column;gap:7px;font-size:13px}
+.la-dock-compact{padding:7px 12px;font-size:12.5px}
+.la-dock-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.la-dock-more{font-size:12px;color:var(--dsw-alias-label-secondary)}
+.la-dock-link{border:none;background:transparent;color:var(--dsw-alias-label-secondary);font-size:12px;cursor:pointer;padding:2px 4px}
+.la-dock-link:hover{color:var(--dsw-alias-label-primary)}
+.la-dock-body{display:flex;align-items:center;gap:8px;flex-wrap:wrap;min-width:0}
+.la-dock-lib{font-size:12px;color:var(--dsw-alias-label-secondary)}
+.la-dock-name{font-weight:600;overflow-wrap:anywhere}
+.la-dock-tags{font-size:12px;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+.la-dock-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.la-dock-note{margin:0;font-size:12px}
+.la-dock-note-ok{color:var(--dsw-alias-state-success-primary)}
+.la-dock-note-err{color:var(--dsw-alias-state-error-primary)}
 .la-rule-card strong{overflow-wrap:anywhere}
 .la-rule-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px;margin-top:12px}
 .la-rule-card{display:flex;flex-direction:column;gap:12px;min-width:0;padding:16px;border-radius:14px;border:1px solid var(--dsw-alias-border-l1,var(--dsw-alias-border-l2));background:var(--dsw-alias-bg-base)}

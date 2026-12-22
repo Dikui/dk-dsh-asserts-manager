@@ -31,16 +31,25 @@ test('catalog exposes business rules without permission levels and seeds new bui
   assert.equal(catalog.global.allowAgentDirectCommit,false)
   assert.ok(!('permissions' in catalog.global)&&!('level' in catalog.global))
   assert.equal(catalog.libraries.length,6)
+  const expectedRequired = {
+    ideas: ['tags', 'summary'],
+    tools: ['tags', 'summary', 'source'],
+    materials: ['tags', 'summary', 'source'],
+    experience: fields.slice(0, 5),
+    market: fields.slice(0, 5),
+    insights: fields.slice(0, 5),
+  }
   for(const lib of catalog.libraries){
     assert.ok(!('permissions' in lib)&&!('level' in lib))
     assert.deepEqual(lib.seeds,[])
-    assert.deepEqual(lib.required,fields.slice(0,['tools','ideas','materials'].includes(lib.id)?4:5))
+    assert.deepEqual(lib.required,expectedRequired[lib.id])
   }
   const agent=await d('catalog')
   assert.equal(agent.configured,true)
+  assert.equal(agent.global.allowAgentDirectInbox,false)
   for(const lib of agent.libraries){
     assert.ok(!('permissions' in lib)&&!('level' in lib))
-    assert.deepEqual(lib.required,fields.slice(0,['tools','ideas','materials'].includes(lib.id)?4:5))
+    assert.deepEqual(lib.required,expectedRequired[lib.id])
   }
   assert.equal((await u('catalog')).configVersion,catalog.configVersion)
 })
@@ -102,13 +111,13 @@ test('owner catalog adds a missing builtin once without overwriting customized r
   assert.equal((await u('search',{library:'insights'})).total,1)
   assert.equal((await d('search',{})).total,1)
 })
-test('configure edits global and library business rules with union and OR semantics',async t=>{
+test('configure edits global and library business rules with union and tri-state override semantics',async t=>{
   const {u,d,add}=await setup(t)
   let catalog=await u('catalog')
   const firstVersion=catalog.configVersion
   assert.deepEqual(await u('configure',{configVersion:firstVersion,global:{
     instructions:'全局规则',required:['summary'],dimensions:['领域'],seeds:['AI'],
-    tagPolicy:{allowCandidateTags:false,visibility:'strict_per_library'},dedup:{enabled:false},
+    tagPolicy:{allowCandidateTags:false,visibility:'strict_per_library'},dedup:{enabled:false},allowAgentDirectInbox:true,
   }}),{ok:true})
   catalog=await u('catalog')
   assert.equal(catalog.global.instructions,'全局规则')
@@ -118,6 +127,7 @@ test('configure edits global and library business rules with union and OR semant
   assert.equal(catalog.global.tagPolicy.allowCandidateTags,false)
   assert.equal(catalog.global.tagPolicy.visibility,'strict_per_library')
   assert.equal(catalog.global.dedup.enabled,false)
+  assert.equal(catalog.global.allowAgentDirectInbox,true)
   assert.ok(!('permissions' in catalog.global)&&!('level' in catalog.global))
   await assert.rejects(u('configure',{configVersion:firstVersion,global:{instructions:'过期'}}),/刷新/)
   const toolsBefore=catalog.libraries.find(l=>l.id==='tools')
@@ -135,12 +145,13 @@ test('configure edits global and library business rules with union and OR semant
   assert.equal(tools.tagPolicy.allowCandidateTags,true)
   assert.equal(tools.dedup.enabled,true)
   assert.ok(!('permissions' in tools)&&!('level' in tools))
-  await u('configure',{configVersion:catalog.configVersion,global:{...catalog.global,required:['notes']}})
+  await u('configure',{configVersion:catalog.configVersion,global:{...catalog.global,required:['notes'],dedup:{enabled:true},allowAgentDirectInbox:false}})
   catalog=await u('catalog')
   assert.equal(catalog.global.instructions,'全局规则')
   assert.deepEqual(catalog.global.required,['notes'])
   assert.equal(catalog.global.tagPolicy.visibility,'strict_per_library')
-  assert.equal(catalog.global.dedup.enabled,false)
+  assert.equal(catalog.global.dedup.enabled,true)
+  await u('configure',{configVersion:catalog.configVersion,library:{id:'ideas',dedup:{enabled:false},tagPolicy:{allowCandidateTags:null}}})
   await add({library:'tools',name:'演示',tags:['AI','脚本']})
   const agent=await d('catalog'),effective=agent.libraries.find(l=>l.id==='tools')
   assert.deepEqual(effective.required,['notes','status'])
@@ -148,11 +159,14 @@ test('configure edits global and library business rules with union and OR semant
   assert.deepEqual(effective.seeds,['AI','脚本'])
   assert.equal(effective.tagPolicy.allowCandidateTags,true)
   assert.equal(effective.dedup.enabled,true)
+  assert.equal(agent.libraries.find(l=>l.id==='ideas').dedup.enabled,false)
+  assert.equal(agent.libraries.find(l=>l.id==='ideas').tagPolicy.allowCandidateTags,false)
   assert.ok(!('permissions' in effective)&&!('level' in effective))
   for(const bad of [
     {library:{id:'tools',name:'改名',instructions:'x'}},
     {library:{id:'tools',permissions:{search:true,read:true,plan:true}}},
     {library:{id:'tools',level:'read'}},
+    {library:{id:'tools',allowAgentDirectInbox:true}},
     {global:{permissions:{search:true,read:true,plan:true}}},
     {global:{level:'read'}},
     {global:{name:'x'}},
@@ -222,6 +236,12 @@ test('experience activation requires a log ZIP; drafts without evidence stay res
   await assert.rejects(u('plan',{op:'promote',id:draft.id,version:draftRow.version}),/原件/)
   const sourceFile=join(base,'session.zip')
   const bytes=zipSync({'session.v4.jsonl':strToU8('private'),'attachments-missing.txt':strToU8('missing')});await writeFile(sourceFile,bytes)
+  const promoted=await u('commit',await u('plan',{op:'promote',id:draft.id,version:draftRow.version,sourceFile,evidence:true}))
+  assert.equal(promoted.id,draft.id)
+  const promotedRow=await u('read',{id:draft.id})
+  assert.equal(promotedRow.meta.lifecycle,'active')
+  assert.equal(promotedRow.meta.evidence.completeness,'partial')
+  assert.deepEqual(await readFile(join(root,promoted.rel,'evidence/session.zip')),Buffer.from(bytes))
   await assert.rejects(u('plan',{op:'create',patch:{library:'experience',name:'缺字段',lifecycle:'active'},sourceFile,evidence:true}),/缺少必填字段 tags/)
   const {id,rel}=await add(full,{sourceFile,evidence:true})
   const row=await u('read',{id});assert.equal(row.meta.evidence.completeness,'partial')
@@ -285,14 +305,40 @@ test('agent plan requires a separate user commit, resubmission returns receipt, 
   p.after.name='改变已预览内容';const r=await u('commit',p);assert.equal(r.indexed,true)
   assert.deepEqual(await d('commit',p),r);assert.equal((await d('search',{tags:['视频','电商']})).items[0].meta.name,idea.name)
   assert.equal((await d('search',{tags:['视频','其他']})).total,0)
-  assert.equal((await d('search',{q:idea.notes})).total,0)
+  assert.equal((await d('search',{q:idea.notes})).total,1)
   assert.equal((await u('search',{q:idea.notes})).total,1)
-  const {dedupToken}=await d('search',{groups:['市场','草案'],tags:['市场']})
+  const {dedupToken}=await d('search',{groups:['市场','草案'],tags:[]})
   const market=await d('plan',{op:'create',library:'market',patch:{name:'市场草案'},dedupToken})
   assert.equal(market.after.library,'market')
   await assert.rejects(d('plan',{op:'create',patch:{...idea,library:'missing'}}),/资产不可用/)
   await assert.rejects(d('configure',{}),/仅用户可操作/)
   await assert.rejects(d('plan',{op:'create',patch:idea,sourceFile:'/tmp/not-real'}),/文件导入仅限用户新建/)
+})
+test('pending proposals persist across restarts with 24h TTL and direct inbox commits immediately',async t=>{
+  const {root,u,d,catalog}=await setup(t)
+  const p=await propose(d)
+  const ttlMs=Date.parse(p.expiresAt)-Date.now()
+  assert.ok(ttlMs>23*60*60*1000 && ttlMs<=24*60*60*1000+5000)
+  const restarted=createService({root})
+  t.after(()=>restarted.close())
+  const pending=(await restarted('catalog',{},'user')).pending
+  assert.equal(pending.length,1)
+  assert.equal(pending[0].token,p.token)
+  await restarted('reject',{token:p.token},'user')
+  assert.equal((await restarted('catalog',{},'user')).pending.length,0)
+
+  await u('configure',{configVersion:catalog.configVersion,global:{allowAgentDirectInbox:true,dedup:{enabled:false}}})
+  const direct=await d('plan',{op:'create',library:'ideas',existingTags:['随手记'],patch:{name:'直写灵感',notes:'无需确认'}})
+  assert.equal(direct.committed,true)
+  assert.equal(direct.receipt.indexed,true)
+  const dTok=direct.token
+  assert.deepEqual(await d('commit',{token:dTok}),direct.receipt)
+  assert.equal((await d('search',{q:'无需确认'})).total,1)
+  const activePlan=await d('plan',{op:'create',library:'ideas',patch:{name:'正式',summary:'s',lifecycle:'active'},existingTags:['直写']})
+  assert.equal(activePlan.committed,undefined)
+  const aTok=activePlan.token
+  await assert.rejects(d('commit',{token:aTok}),/确认/)
+  assert.equal((await d('search',{q:'正式'})).total,0)
 })
 test('concurrent plans do not overwrite each other; fields omitted are preserved',async t=>{
   const {u,add}=await setup(t);const {id}=await add(idea,{category:'ai/video'})

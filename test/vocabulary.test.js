@@ -127,7 +127,7 @@ test('A2: legacy none grants no longer hide libraries; writes still require conf
   assert.equal((await agent('search')).total,2)
   assert.equal((await agent('read',{id:exact.id})).meta.name,'排查并发写锁')
   const {token}=await propose()
-  await assert.rejects(agent('commit',{token}),/确认/)
+  await assert.rejects(agent('receipt',{token}),/确认/)
 })
 
 test('library policies and tag suggestions still combine with global defaults',async t=>{
@@ -143,6 +143,9 @@ test('library policies and tag suggestions still combine with global defaults',a
   assert.deepEqual(effective.seeds,['AI','CLI',...tools.seeds.filter(x=>x!=='CLI')])
   await assert.rejects(agent('plan',{op:'create',library:'tools',patch:{name:'测试'}}),/dedupToken/)
   assert.equal((await propose({candidateTags:candidates('新技术')})).candidateTags.length,1)
+  await config({dedup:{enabled:true}},libs=>Object.assign(libs.find(l=>l.id==='ideas'),{dedup:{enabled:false}}))
+  assert.equal((await agent('catalog')).libraries.find(l=>l.id==='ideas').dedup.enabled,false)
+  assert.equal((await agent('plan',{op:'create',library:'ideas',patch:{name:'免查重灵感'}})).after.library,'ideas')
 })
 
 test('A3: NFKC, spaces, aliases in either list, hallucinations and similar-name warnings',async t=>{
@@ -151,22 +154,24 @@ test('A3: NFKC, spaces, aliases in either list, hallucinations and similar-name 
   assert.deepEqual(p.existingTags,['Prompt','AI']);assert.deepEqual(p.candidateTags.map(t=>t.name),['知识管理库','知识管里'])
   assert.ok(p.candidateTags.every(t=>t.similarExistingTags.includes('知识管理')))
   assert.deepEqual(p.normalizedFrom.map(t=>t.to),['Prompt','AI','AI','AI'])
-  await assert.rejects(propose({candidateTags:candidates('甲甲','乙乙','丙丙')}),/最多 2/)
-  await assert.rejects(propose({patch:{name:'绕过',tags:['甲甲','乙乙']},existingTags:['丙丙']}),/最多 2/)
+  await assert.rejects(propose({candidateTags:candidates('甲甲','乙乙','丙丙','丁丁','戊戊')}),/最多 4/)
+  await assert.rejects(propose({patch:{name:'绕过',tags:['甲甲','乙乙']},existingTags:['丙丙','丁丁','戊戊']}),/最多 4/)
   await assert.rejects(agent('plan',{op:'create',library:'tools',patch:{name:'跳过查重'}}),/dedupToken/)
   await assert.rejects(agent('search',{groups:['同词','同词'],tags:['AI']}))
   const {dedupToken}=await search();await propose({dedupToken});await assert.rejects(propose({dedupToken}),/dedupToken/)
   await config({tagPolicy:{allowCandidateTags:false}});await assert.rejects(propose({existingTags:['幻觉']}),/最多 0/)
 })
 
-test('A3: exact cold-start cutoff at 29 versus 30 visible names',async t=>{
-  const {propose,change,agent}=await start(t)
-  for(const name of ['增长','文案','模板','插件','功能构想'])await change({op:'delete',name})
-  assert.equal((await agent('tags')).total,30)
+test('A3: exact cold-start cutoff counts only referenced visible tags (29 vs 30)',async t=>{
+  const {propose,add,agent}=await start(t)
+  assert.equal((await agent('tags')).total,35)
+  const list=['甲甲','乙乙','丙丙','丁丁']
+  assert.equal((await propose({existingTags:list})).candidateTags.length,4,'unused tags keep cold-start cap at 4')
+  const {tags}=await agent('tags')
+  await add('tools','批量引用',tags.slice(0,29).map(x=>x.name))
+  assert.equal((await propose({existingTags:list})).candidateTags.length,4,'29 referenced tags keep cap at 4')
+  await add('tools','第30个',[tags[29].name])
   await assert.rejects(propose({existingTags:['甲甲','乙乙','丙丙']}),/最多 2/)
-  await change({op:'delete',name:'设计素材'})
-  const list=['甲甲','乙乙','丙丙','丁丁'];assert.equal((await propose({existingTags:list})).candidateTags.length,4)
-  await assert.rejects(propose({candidateTags:candidates(...list,'戊戊')}),/最多 4/)
 })
 
 test('A4: concurrent pending proposals share one standard SQLite, receipts are idempotent',async t=>{
@@ -175,7 +180,7 @@ test('A4: concurrent pending proposals share one standard SQLite, receipts are i
   const before=await agent('tags');assert.equal(before.total,35)
   const replies=await Promise.all(plans.map(({token})=>owner('commit',{token})))
   assert.notEqual(replies[0].id,replies[1].id);assert.ok(replies.every(r=>r.indexed))
-  assert.deepEqual(await agent('commit',{token:plans[0].token}),replies[0])
+  assert.deepEqual(await agent('receipt',{token:plans[0].token}),replies[0])
   const {tags}=await agent('tags',{includeStats:true});assert.equal(tags.length,36);assert.equal(tags.find(x=>x.name==='SQLite').count,2)
 })
 
@@ -185,7 +190,7 @@ test('A4: alias_of, removal, alternative switching and preview use the same comm
   const review={targetLibrary:'market',decisions:[{name:'智能计算',action:'alias_of',target:'AI'},{name:'临时候选',action:'remove'}]}
   const input={token:p.token,review};const preview=await owner('preview',input)
   assert.deepEqual(preview.after.tags,['AI']);assert.equal(preview.after.library,'market');assert.equal((await agent('search')).total,0)
-  await assert.rejects(agent('commit',{token:p.token}),/确认/)
+  await assert.rejects(agent('receipt',{token:p.token}),/确认/)
   const r=await owner('commit',input);assert.deepEqual((await load(root,r.rel)).meta,preview.after)
   assert.equal((await agent('search',{tags:['智能计算']})).total,1)
   const {tags}=await agent('tags');assert.ok(tags.find(x=>x.name==='AI').aliases.includes('智能计算'));assert.equal(tags.length,35)
@@ -210,10 +215,10 @@ test('B17 regression: a follow-up uses the original version, appends notes and p
   const {token}=await agent('plan',{op:'create',library:'insights',existingTags:tags,
     patch:{name:'AI 产品的壁垒',notes,summary:notes},dedupToken:(await lookup()).dedupToken})
   const receipt=await owner('commit',{token})
-  const {items,dedupToken}=await lookup();assert.equal(items.length,1)
+  const {items}=await lookup();assert.equal(items.length,1)
   const {meta,version}=await agent('read',{id:items[0].meta.id});assert.equal(meta.id,receipt.id)
   const extended=meta.notes+'\n补充：跨设备同步会进一步放大壁垒。'
-  const change=await agent('plan',{op:'update',id:meta.id,version,dedupToken,patch:{notes:extended}})
+  const change=await agent('plan',{op:'update',id:meta.id,version,patch:{notes:extended}})
   assert.equal(change.after.id,receipt.id);assert.equal(change.op,'update')
   assert.equal((await agent('read',{id:meta.id})).meta.notes,notes)
   const {token:next}=change

@@ -135,8 +135,6 @@ const patchSchema = {
   type: 'object',
   properties: {
     name: {type: 'string', description: '资产标题（最多 240 字符）'},
-    library: {type: 'string', description: '所属库 ID；仅新建时设置', pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$'},
-    tags: {type: 'array', items: {type: 'string'}, maxItems: 64, description: '标签；新建时最多 64 个'},
     summary: {type: 'string', description: '摘要（最多 2000 字符）'},
     status: {type: 'string', description: '状态说明（最多 2000 字符）'},
     source: {type: 'string', description: '来源说明（最多 2000 字符）'},
@@ -174,7 +172,7 @@ function agentTools(dispatch) {
         type: 'object',
         properties: {
           q: {type: 'string', description: '全文检索关键词，多个词以空格分隔'},
-          groups:{...strings,minItems:2,maxItems:3,description:'跨库查重：提供 2～3 组核心词和 tags，不加其他过滤。组内按空格取交集，组间及标签取并集，返回一次性 dedupToken。'},
+          groups:{...strings,minItems:2,maxItems:3,description:'新建前跨库查重（目标库开启查重时）：提供 2～3 组核心词，tags 可选且词表为空时可传 []。组内按空格取交集，组间及标签取并集，返回一次性 dedupToken。'},
           library: {...filter, description: '库 ID，可传一个或多个'},
           tags: {type: 'array', items: {type: 'string'}, description: '标签；返回同时包含这些标签的资产'},
           status: {...filter, description: '状态，可传一个或多个'},
@@ -206,7 +204,7 @@ function agentTools(dispatch) {
       name: 'asset_plan',
       action: 'plan',
       keys: planKeys,
-      description: '仅起草描述性元数据提案；新建需 library 和 patch.name，其他操作需 id 和最新 version。请用户在本地资产中心确认后才可查回执。',
+      description: '起草描述性元数据提案；library、existingTags、candidateTags、alternativeLibrary、classificationReason、relatedAssets、dedupToken 均放顶层。新建需 library 和 patch.name，其他操作需 id 和最新 version。若全局开启收集箱直写且新建 lifecycle 为 inbox，会直接落盘并返回 committed: true 与 receipt；否则请用户在对话审批条或本地资产中心确认后再用 asset_receipt 查回执。',
       parameters: {
         type: 'object',
         properties: {
@@ -217,7 +215,7 @@ function agentTools(dispatch) {
           library:{type:'string'},alternativeLibrary:{type:'string'},classificationReason:{type:'string',maxLength:1000},
           relatedAssets:{...strings,description:'相似资产 ID'},existingTags:strings,
           candidateTags:{type:'array',items:{type:'object',additionalProperties:false,required:['name','reason'],properties:{name:{type:'string'},reason:{type:'string'}}}},
-          dedupToken:{type:'string',description:'查重开启时新建或更新需传 asset_search 返回的令牌'},
+          dedupToken:{type:'string',description:'目标库开启查重时，新建（create）需传 asset_search 返回的令牌；更新（update）无需查重'},
           category: {type: 'string', maxLength: 256, description: '分类目录（仅新建时生效），斜杠分隔的小写短横线标识'},
         },
         required: ['op'],
@@ -225,10 +223,10 @@ function agentTools(dispatch) {
       },
     },
     {
-      name: 'asset_commit',
+      name: 'asset_receipt',
       action: 'commit',
       keys: ['token'],
-      description: '查询当前插件进程内、经用户在本地资产中心确认后的提案回执。此工具绝不批准或提交提案：用户未确认时只会报错。传入 asset_plan 返回的 token；成功返回资产 id、相对位置 rel 与是否已索引 indexed。进程重启后回执可能不可查，请让用户在资产中心核对，不要重复提案探测。',
+      description: '只读查询已提交回执。此工具绝不批准或执行写入：用户未确认时只会报错。传入 asset_plan 返回的 token；成功返回资产 id、相对位置 rel 与是否已索引 indexed。进程重启后内存回执可能不可查，请让用户在资产中心核对，不要重复提案。',
       parameters: {
         type: 'object',
         properties: {
