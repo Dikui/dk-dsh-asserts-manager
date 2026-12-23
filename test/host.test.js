@@ -251,7 +251,202 @@ test('owner bridge initializes, drives Agent proposal, requires user confirmatio
   await assert.rejects(tool('asset_receipt').execute({token: rTok}), /请在资产中心确认/)
 })
 
-test('bridge rejects missing and non-owner peers', async t => {
+test('agent create that the user explicitly requested this turn dispatches plan as requested', async t => {
+  const {state} = await fixture(t)
+  assert.equal((await post(state, {action: 'catalog', input: {}})).status, 200)
+  const tool = state.tools.get('asset_plan')
+  const trusted = (text, name, callId = 'call-requested') => {
+    const events = [
+      {seq: 1, type: 'turn/start', data: {turn: 1}},
+      {seq: 2, type: 'user/message', data: {source: {kind: 'user'}, content: [{type: 'text', text}]}},
+      {seq: 3, type: 'tool/call', data: {turn: 1, callId, name: 'asset_plan', arguments: '{}'}},
+    ]
+    const session = {
+      header: {origin: 'session'},
+      async readEvents() { return events },
+      isOwnSeq() { return true },
+    }
+    return {callId, agent: {session, ctx: {get: () => undefined}}}
+  }
+  const args = {
+    dedupToken: (await state.tools.get('asset_search').execute({groups: ['对话', '授权'], tags: ['桥接']})).dedupToken,
+    op: 'create',
+    library: 'ideas',
+    existingTags: ['对话入库'],
+    candidateTags: [{name: '对话入库', reason: '用户本轮明确要求入库'}],
+    patch: {
+      name: '边缘部署检查清单', summary: '部署前逐项核对的清单', notes: '包含网络、磁盘与权限检查的完整步骤',
+      status: '已验证', source: '对话中的资料',
+    },
+  }
+  // The trusted host routes this create as the 'requested' actor: the service
+  // commits it directly for an explicit same-turn user request (no pending
+  // approval), while the Agent never passes an actor field.
+  const result = await tool.execute(args, trusted('把边缘部署检查清单入库', '边缘部署检查清单'))
+  assert.equal(result.committed, true)
+  assert.equal(typeof result.receipt.id, 'string')
+  assert.equal(result.receipt.indexed, true)
+  assert.equal(result.after.lifecycle, 'active')
+})
+
+test('agent create without a trusted explicit request stays an ordinary agent proposal', async t => {
+  const {state} = await fixture(t)
+  assert.equal((await post(state, {action: 'catalog', input: {}})).status, 200)
+  const tool = state.tools.get('asset_plan')
+  const args = {
+    dedupToken: (await state.tools.get('asset_search').execute({groups: ['未授权', '提案'], tags: ['桥接']})).dedupToken,
+    op: 'create',
+    library: 'ideas',
+    patch: {name: '自主发现资料'},
+  }
+  // No trusted execution context stays an ordinary agent proposal: the
+  // pending token is returned, not the requested-actors' direct commit.
+  const pending = await tool.execute(args)
+  assert.equal(typeof pending.token, 'string')
+  assert.equal(pending.committed, undefined)
+  const rejected = await tool.execute({...args, dedupToken: (await state.tools.get('asset_search').execute({groups: ['未授权', '提案2'], tags: ['桥接']})).dedupToken}, {
+    callId: 'call-x',
+    agent: {session: {header: {origin: 'session'}, async readEvents() { return [
+      {seq: 1, type: 'turn/start', data: {turn: 1}},
+      {seq: 2, type: 'user/message', data: {source: {kind: 'context'}, content: [{type: 'text', text: '把自主发现资料入库'}]}},
+      {seq: 3, type: 'tool/call', data: {turn: 1, callId: 'call-x', name: 'asset_plan', arguments: '{}'}},
+    ] }, isOwnSeq: () => true, ctx: {get: () => undefined}}},
+  })
+  assert.equal(typeof rejected.token, 'string')
+})
+
+test('negated or off-topic chat requests stay ordinary agent proposals', async t => {
+  const {state} = await fixture(t)
+  assert.equal((await post(state, {action: 'catalog', input: {}})).status, 200)
+  const tool = state.tools.get('asset_plan')
+  const dedup = async groups => (await state.tools.get('asset_search').execute({groups, tags: ['桥接']})).dedupToken
+  const run = async (text, name, callId) => tool.execute({
+    dedupToken: await dedup([name, '提案']),
+    op: 'create',
+    library: 'ideas',
+    patch: {name},
+  }, {
+    callId,
+    agent: {session: {header: {origin: 'session'}, isOwnSeq: () => true, async readEvents() { return [
+      {seq: 1, type: 'turn/start', data: {turn: 1}},
+      {seq: 2, type: 'user/message', data: {source: {kind: 'user'}, content: [{type: 'text', text}]}},
+      {seq: 3, type: 'tool/call', data: {turn: 1, callId, name: 'asset_plan', arguments: '{}'}},
+    ] }}, ctx: {get: () => undefined}},
+  })
+  const negated = await run('先不要把否定入库资料入库', '否定入库资料', 'call-negated')
+  assert.equal(typeof negated.token, 'string')
+  const other = await run('把会议纪要入库', '别的资料', 'call-other')
+  assert.equal(typeof other.token, 'string')
+})
+
+test('ambiguous or non-command requests stay ordinary proposals', async t => {
+  const {state} = await fixture(t)
+  assert.equal((await post(state, {action: 'catalog', input: {}})).status, 200)
+  const tool = state.tools.get('asset_plan')
+  const run = async (text, name) => {
+    const callId = `call-${name}`
+    const result = await tool.execute({
+      dedupToken: (await state.tools.get('asset_search').execute({groups: [name, '边界'], tags: ['桥接']})).dedupToken,
+      op: 'create',
+      library: 'ideas',
+      existingTags: ['桥接'],
+      patch: {name, summary: '摘要', notes: '更详细的备注内容', status: '待确认', source: name},
+    }, {callId, agent: {session: {header: {origin: 'session'}, isOwnSeq: () => true, async readEvents() { return [
+      {seq: 1, type: 'turn/start', data: {turn: 1}},
+      {seq: 2, type: 'user/message', data: {source: {kind: 'user'}, content: [{type: 'text', text}]}},
+      {seq: 3, type: 'tool/call', data: {turn: 1, callId, name: 'asset_plan', arguments: '{}'}},
+    ] }}}})
+    return result
+  }
+  assert.equal((await run('为什么要把边界资料甲入库？', '边界资料甲')).committed, undefined)
+  assert.equal((await run('边界资料乙已入库', '边界资料乙')).committed, undefined)
+  // A question or mixed command with the exact name still stays a proposal.
+  assert.equal((await run('把边界资料丙入库，再分析边界资料丁', '边界资料丙')).committed, undefined)
+  // An exact strict command commits under the requested actor.
+  assert.equal((await run('把边界资料戊入库', '边界资料戊')).committed, true)
+})
+
+test('a subagent session never triggers requested dispatch', async t => {
+  const {state} = await fixture(t)
+  assert.equal((await post(state, {action: 'catalog', input: {}})).status, 200)
+  const tool = state.tools.get('asset_plan')
+  const groups = ['子代理', '资料']
+  const result = await tool.execute({
+    dedupToken: (await state.tools.get('asset_search').execute({groups, tags: ['桥接']})).dedupToken,
+    op: 'create',
+    library: 'ideas',
+    existingTags: ['桥接'],
+    patch: {name: '子代理资料', summary: '摘要', notes: '子代理整理的备注', status: '待确认', source: '子代理'},
+  }, {
+    callId: 'call-child',
+    agent: {session: {header: {origin: 'subagent'}, isOwnSeq: () => true, async readEvents() { return [
+      {seq: 1, type: 'turn/start', data: {turn: 1}},
+      {seq: 2, type: 'user/message', data: {source: {kind: 'user'}, content: [{type: 'text', text: '把子代理资料入库'}]}},
+      {seq: 3, type: 'tool/call', data: {turn: 1, callId: 'call-child', name: 'asset_plan', arguments: '{}'}},
+    ] }}},
+  })
+  assert.equal(typeof result.token, 'string')
+  assert.equal(result.committed, undefined)
+})
+
+test('asset_plan requested dispatch works after the mandatory catalog/search/tags tool prefix', async t => {
+  const {state} = await fixture(t)
+  assert.equal((await post(state, {action: 'catalog', input: {}})).status, 200)
+  const agentPlan = async (name, callId) => {
+    const search = await state.tools.get('asset_search').execute({groups: [name, '前缀'], tags: ['桥接']})
+    return state.tools.get('asset_plan').execute({
+      dedupToken: search.dedupToken,
+      op: 'create',
+      library: 'ideas',
+      existingTags: ['桥接'],
+      patch: {name, summary: '摘要', notes: '更详细的备注内容', status: '已验证', source: name},
+    }, {
+      callId,
+      agent: {session: {header: {origin: 'session'}, isOwnSeq: () => true, async readEvents() { return [
+        {seq: 1, type: 'turn/start', data: {turn: 1}},
+        {seq: 2, type: 'user/message', data: {source: {kind: 'user'}, content: [{type: 'text', text: `把${name}入库`}]}},
+        {seq: 3, type: 'user/message', data: {source: {kind: 'runtime-context'}, content: [{type: 'text', text: 'current runtime context'}]}},
+        {seq: 4, type: 'assistant/message', data: {turn: 1, step: 1, message: {role: 'assistant', content: []}}},
+        {seq: 5, type: 'tool/call', data: {turn: 1, callId: 'catalog-1', name: 'asset_catalog', arguments: '{}'}},
+        {seq: 6, type: 'tool/result', data: {turn: 1, step: 1, message: {role: 'tool', content: []}}},
+        {seq: 7, type: 'tool/call', data: {turn: 1, callId: 'search-1', name: 'asset_search', arguments: '{}'}},
+        {seq: 8, type: 'tool/result', data: {turn: 1, step: 1, message: {role: 'tool', content: []}}},
+        {seq: 9, type: 'tool/call', data: {turn: 1, callId: 'tags-1', name: 'asset_tags', arguments: '{}'}},
+        {seq: 10, type: 'tool/result', data: {turn: 1, step: 1, message: {role: 'tool', content: []}}},
+        {seq: 11, type: 'tool/call', data: {turn: 1, callId, name: 'asset_plan', arguments: '{}'}},
+      ] }}},
+    })
+  }
+  const result = await agentPlan('前缀资料甲', 'call-prefix')
+  assert.equal(result.committed, true)
+  assert.equal(typeof result.receipt.id, 'string')
+  assert.equal(result.receipt.indexed, true)
+  // A second human prompt before the call makes it ambiguous.
+  const ambiguous = await state.tools.get('asset_plan').execute({
+    dedupToken: (await state.tools.get('asset_search').execute({groups: ['前缀', '歧义'], tags: ['桥接']})).dedupToken,
+    op: 'create', library: 'ideas', existingTags: ['桥接'],
+    patch: {name: '前缀资料乙', summary: '摘要', notes: '更详细的备注内容', status: '已验证', source: '前缀资料乙'},
+  }, {
+    callId: 'call-ambiguous',
+    agent: {session: {header: {origin: 'session'}, isOwnSeq: () => true, async readEvents() { return [
+      {seq: 1, type: 'turn/start', data: {turn: 1}},
+      {seq: 2, type: 'user/message', data: {source: {kind: 'user'}, content: [{type: 'text', text: '把前缀资料乙入库'}]}},
+      {seq: 3, type: 'user/message', data: {source: {kind: 'user'}, content: [{type: 'text', text: '再看看别的'}]}},
+      {seq: 4, type: 'tool/call', data: {turn: 1, callId: 'call-ambiguous', name: 'asset_plan', arguments: '{}'}},
+    ] }}},
+  })
+  assert.equal(ambiguous.committed, undefined)
+})
+
+test('owner bridge dispatches action intake to intake(ctx, dispatch, input), not a user actor', async t => {
+  const {state} = await fixture(t)
+  const result = await post(state, {action: 'intake', input: {sourceFile: '/tmp/not-read'}})
+  assert.equal(result.body.ok, false)
+  assert.equal(result.status, 400)
+  assert.equal(result.body.error.code, 'request_failed')
+})
+
+test('owner bridge rejects missing and non-owner peers', async t => {
   const {state} = await fixture(t)
   const payload = {action: 'catalog', input: {}}
   const cases = [

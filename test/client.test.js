@@ -299,6 +299,13 @@ const readyCatalog = (extra = {}) => Object.assign({
   pending: [],
 }, extra)
 
+function openManualCollect(rt) {
+  const link = findButton(rt.node, '改用手动收集')
+  assert.ok(link, 'manual collection stays available as an option')
+  link.props.onClick()
+  rt.flush()
+}
+
 function mount(host) {
   const panel = host.sections.find(({ meta }) => meta.name === 'main' && meta.key === 'dsh-local-assets')
   assert.ok(panel, 'asset panel registered')
@@ -812,7 +819,9 @@ test('libraries: add accepts only a name without an id, auto-selects the new lib
   assert.ok(collect, 'collect action available')
   collect.props.onClick()
   rt.flush()
-  assert.equal(findHost(rt.node, n => n.props.id === 'la-c-library').props.value, 'research', 'collect defaults to the newly selected library')
+  assert.equal(findHost(rt.node, n => n.props.id === 'la-i-library').props.value, 'research', 'intake defaults to the newly selected library')
+  openManualCollect(rt)
+  assert.equal(findHost(rt.node, n => n.props.id === 'la-c-library').props.value, 'research', 'manual collect keeps the active library default')
 })
 
 test('libraries: rename keeps the id, warns about pending proposals and sends the exact configure payload', async t => {
@@ -1050,6 +1059,7 @@ test('create modal: required-field hint merges rules and active experience expla
   const collect = findAll(rt.node, n => n.kind === 'host' && n.type === 'button' && textOf(n).trim() === '收集资产')[0]
   collect.props.onClick()
   rt.flush()
+  openManualCollect(rt)
   assert.match(textOf(rt.node), /当前生效的必填项：.*标签.*摘要/)
   findHost(rt.node, n => n.props.id === 'la-c-library').props.onChange({ target: { value: 'experience' } })
   rt.flush()
@@ -1158,7 +1168,8 @@ test('create modal: quick note defaults to the ideas library and confirm is not 
     assert.ok(collect.length > 0, 'collect action available')
     collect[0].props.onClick()
     rt.flush()
-    assert.match(textOf(rt.node), /收集资产/)
+    assert.match(textOf(rt.node), /收集资产文件/)
+    openManualCollect(rt)
     const select = findHost(rt.node, (n) => n.type === 'select' && n.props.id === 'la-c-library')
     assert.ok(select, 'library select rendered')
     assert.equal(findHost(rt.node, n => n.props.id === 'la-c-entry'), null)
@@ -1192,5 +1203,230 @@ test('create modal: an empty filtered library shows its collect state and collec
   assert.equal(emptyCollect.length, 2, 'both the header and the empty library state offer collect')
   emptyCollect[0].props.onClick()
   rt.flush()
-  assert.equal(findHost(rt.node, n => n.props.id === 'la-c-library').props.value, 'tools', 'collect defaults to the active library filter')
+  assert.equal(findHost(rt.node, n => n.props.id === 'la-i-library').props.value, 'tools', 'intake defaults to the active library filter')
+  openManualCollect(rt)
+  assert.equal(findHost(rt.node, n => n.props.id === 'la-c-library').props.value, 'tools', 'manual collect defaults to the active library filter')
+})
+
+/* ------------------------------------------------------------------ */
+/* Host-path intake: auto classify + dedup + five fields, direct commit */
+/* ------------------------------------------------------------------ */
+test('intake helpers: parse host paths, build input and classify results', () => {
+  const host = makeHost()
+  const H = host.helpers
+  assert.deepEqual(H.parseIntakePaths(' /a/one.md \n\n"/b/two words.md"\n/a/one.md'), ['/a/one.md', '/b/two words.md'], 'one path per line, dedup, quotes keep spaces')
+  assert.deepEqual(H.parseIntakePaths('"/x a.md" "/y b.md"'), ['/x a.md', '/y b.md'])
+  assert.deepEqual(H.parseIntakePaths(''), [])
+  assert.deepEqual(H.buildIntakeInput(' /a/one.md ', '', false), { sourceFile: '/a/one.md' }, 'no library when auto, evidence omitted')
+  assert.deepEqual(H.buildIntakeInput('/a/one.md', 'tools', true), { sourceFile: '/a/one.md', library: 'tools', evidence: true })
+  assert.equal(H.buildIntakeInput('  ', '', false), null)
+  assert.deepEqual(H.classifyIntakeResult({ committed: true, receipt: { id: 'a1', rel: 'tools/a1', indexed: true } }), { kind: 'committed', receipt: { id: 'a1', rel: 'tools/a1', indexed: true } })
+  assert.equal(H.classifyIntakeResult({ committed: false, token: 't1', op: 'update' }).kind, 'duplicate')
+  assert.equal(H.classifyIntakeResult({}).kind, 'failed', 'unexpected payload is a failure, not a commit')
+  const run = H.runIntakeQueue([{ path: '/a', input: { sourceFile: '/a' } }, { path: '/b', input: { sourceFile: '/b' } }], (input) => {
+    if (input.sourceFile === '/a') return Promise.reject(Object.assign(new Error('boom'), { code: 'X' }))
+    return Promise.resolve({ committed: true, receipt: { id: 'b1', rel: 'ideas/b1', indexed: false } })
+  })
+  return run.then((results) => {
+    assert.equal(results[0].kind, 'failed'); assert.equal(results[0].message, 'boom'); assert.equal(results[0].code, 'X')
+    assert.equal(results[1].kind, 'committed'); assert.equal(results[1].path, '/b')
+    assert.deepEqual(H.summarizeIntake(results), { committed: 1, duplicate: 0, failed: 1 })
+    assert.deepEqual(H.summarizeIntake([]), { committed: 0, duplicate: 0, failed: 0 })
+  })
+})
+
+test('intake: normal entry explains model content notice, sends nothing until the explicit button, then batches one by one with an error summary', async t => {
+  const dup = { committed: false, token: 'dup-1', op: 'update', rel: 'tools/a2', before: { id: 'a2', name: '旧名', library: 'tools', tags: [] }, after: { id: 'a2', name: '新名', library: 'tools', tags: [] }, expiresAt: new Date(Date.now() + 600000).toISOString() }
+  const catalog = readyCatalog({ pending: [dup] })
+  const { mock, rt } = await bootReady(({ action, input }) => {
+    if (action === 'catalog') return { ok: true, result: catalog }
+    if (action === 'search') return { ok: true, result: { items: [], total: 0 } }
+    if (action === 'intake') {
+      if (input.sourceFile === '/host/a.md') return { ok: true, result: { committed: true, receipt: { id: 'a1', rel: 'tools/a1', indexed: true } } }
+      if (input.sourceFile === '/host/dup.md') return { ok: true, result: dup }
+      if (input.sourceFile === '/host/bad.md') return { ok: false, error: { code: 'FILE_NOT_FOUND', message: '文件不存在' } }
+      throw new Error('unexpected file ' + input.sourceFile)
+    }
+    if (action === 'reject') return { ok: true, result: { rejected: true } }
+    throw new Error('unexpected action ' + action)
+  }, makeHost())
+  t.after(() => { rt.dispose(); mock.restore() })
+
+  const header = findAll(rt.node, (n) => n.kind === 'host' && n.type === 'button' && textOf(n).trim() === '收集资产')[0]
+  header.props.onClick()
+  rt.flush()
+  const text = textOf(rt.node)
+  assert.match(text, /可读文本内容.*配置的模型/, 'model content notice is explicit')
+  assert.match(text, /仅支持 UTF-8 编码的纯文本文件，单个不超过 256 KiB/, 'only UTF-8 text <= 256 KiB is supported')
+  assert.match(text, /其他格式.*不会被自动归档或发送，请改用手动收集/, 'no automatic archiving of other formats')
+  assert.doesNotMatch(text, /只按元数据归档/, 'old metadata-only archiving copy is gone')
+  assert.equal(findAll(rt.node, (n) => n.kind === 'host' && n.type === 'button' && textOf(n).trim() === '跳过').length, 0, 'no skip button before any result')
+  assert.match(text, /改用手动收集/, 'manual collection remains an option')
+  assert.equal(findButton(rt.node, '使用模型整理并入库').props.disabled || false, false)
+  assert.equal(mock.calls.filter((c) => c.body.action === 'intake').length, 0, 'opening the dialog sends nothing')
+
+  findHost(rt.node, (n) => n.props.id === 'la-i-library').props.onChange({ target: { value: 'tools' } })
+  findHost(rt.node, (n) => n.props.id === 'la-i-paths').props.onChange({ target: { value: '/host/a.md\n/host/dup.md\n/host/bad.md' } })
+  rt.flush()
+  findHost(rt.node, (n) => n.props.id === 'la-intake-form').props.onSubmit({ preventDefault() {} })
+  await settle(rt, 12)
+  const sent = mock.calls.filter((c) => c.body.action === 'intake').map((c) => c.body.input)
+  assert.deepEqual(sent, [
+    { sourceFile: '/host/a.md', library: 'tools' },
+    { sourceFile: '/host/dup.md', library: 'tools' },
+    { sourceFile: '/host/bad.md', library: 'tools' },
+  ], 'host paths and library sent; evidence never sent here')
+  assert.deepEqual(catalog.pending, [dup], 'no extra confirmation: intake result is returned, nothing else dispatched')
+  const done = textOf(rt.node)
+  assert.match(done, /入库 1 条，重复待定 1 条，失败 1 条/)
+  assert.match(done, /已入库 · tools\/a1（已建索引）/)
+  assert.match(done, /\/host\/bad.md：文件不存在/)
+  assert.match(done, /重复：新名 · tools|重复：新名 · 工具库/)
+  const rows = findAll(rt.node, (n) => n.kind === 'host' && n.props['data-intake-row'])
+  assert.equal(rows.filter((n) => n.props['data-intake-row'] === 'committed').length, 1)
+  assert.equal(rows.filter((n) => n.props['data-intake-row'] === 'duplicate').length, 1)
+  assert.equal(rows.filter((n) => n.props['data-intake-row'] === 'failed').length, 1)
+
+  findButton(rt.node, '选择更新 / 保留 / 跳过').props.onClick()
+  rt.flush()
+  assert.match(textOf(rt.node), /确认提交/, 'duplicate reuses the standard proposal dialog')
+  assert.match(textOf(rt.node), /只会更新这条资产的描述信息，保留原文件，不会导入你这次选择的新文件/, 'update keeps the original file and is labelled')
+  assert.equal(findButton(rt.node, '手动编辑并替换文件'), null, 'no non-existent manual file replacement entry')
+  assert.equal(findButton(rt.node, '确认提交').props.disabled || false, false, 'update is selectable for a duplicate with an attachment')
+  await (async () => { findButton(rt.node, '放弃提案').props.onClick(); await settle(rt, 8) })()
+  assert.match(textOf(rt.node), /已跳过，保持现有资产不变/)
+  assert.match(textOf(rt.node), /入库 1 条，重复待定 0 条，失败 1 条；已跳过 1 条/, 'summary follows the rejected duplicate')
+  const rejected = mock.calls.filter((c) => c.body.action === 'reject')
+  assert.equal(rejected.length, 1, 'skip/reject dispatches the existing reject for the token')
+  assert.equal(rejected[0].body.input.token, 'dup-1')
+  rt.dispose()
+})
+
+test('intake: duplicate can be updated through the std dialog, and a skipped row does not block the rest of the batch', async t => {
+  const mk = (token, name) => ({ committed: false, token, op: 'update', rel: 'tools/' + name, before: { id: name, name: '旧' + name, library: 'tools', tags: [] }, after: { id: name, name, library: 'tools', tags: [] }, expiresAt: new Date(Date.now() + 600000).toISOString() })
+  const { mock, rt } = await bootReady(({ action, input }) => {
+    if (action === 'catalog') return { ok: true, result: readyCatalog() }
+    if (action === 'search') return { ok: true, result: { items: [], total: 0 } }
+    if (action === 'intake') {
+      if (input.sourceFile === '/h/one.md') return { ok: true, result: mk('t1', 'one') }
+      if (input.sourceFile === '/h/two.md') return { ok: true, result: mk('t2', 'two') }
+    }
+    if (action === 'commit') return { ok: true, result: { id: 'one', indexed: true } }
+    throw new Error('unexpected ' + action)
+  }, makeHost())
+  t.after(() => { rt.dispose(); mock.restore() })
+  findButton(rt.node, '收集资产').props.onClick(); rt.flush()
+  findHost(rt.node, (n) => n.props.id === 'la-i-paths').props.onChange({ target: { value: '/h/one.md\n/h/two.md' } })
+  rt.flush()
+  findHost(rt.node, (n) => n.props.id === 'la-intake-form').props.onSubmit({ preventDefault() {} })
+  await settle(rt, 8)
+  assert.match(textOf(rt.node), /入库 0 条，重复待定 2 条，失败 0 条/)
+  const edits = findAll(rt.node, (n) => n.kind === 'host' && n.type === 'button' && textOf(n).includes('选择更新 / 保留 / 跳过'))
+  assert.equal(edits.length, 2, 'each duplicate has its own decision entry')
+  edits[1].props.onClick(); rt.flush()
+  findButton(rt.node, '确认提交').props.onClick(); await settle(rt, 8)
+  assert.equal(mock.calls.filter((c) => c.body.action === 'commit').length, 1)
+  assert.equal(mock.calls.find((c) => c.body.action === 'commit').body.input.token, 't2')
+  assert.match(textOf(rt.node), /入库 0 条，重复待定 1 条，失败 0 条；已跳过 0 条，已处理 1 条/, 'summary follows the committed duplicate')
+  const after = findAll(rt.node, (n) => n.kind === 'host' && n.type === 'button' && textOf(n).includes('选择更新 / 保留 / 跳过'))
+  assert.equal(after.length, 1, 'handled duplicate leaves the pending choices')
+  rt.dispose()
+})
+
+test('intake: duplicate items without a token render as waiting rows instead of failing the batch', async t => {
+  const { mock, rt } = await bootReady(({ action, input }) => {
+    if (action === 'catalog') return { ok: true, result: readyCatalog() }
+    if (action === 'search') return { ok: true, result: { items: [], total: 0 } }
+    if (action === 'intake') return { ok: true, result: { committed: false, duplicate: true, items: [{ after: { name: '同名', library: 'ideas' } }], total: 1, groups: [] } }
+    throw new Error('unexpected ' + action)
+  }, makeHost())
+  t.after(() => { rt.dispose(); mock.restore() })
+  findButton(rt.node, '收集资产').props.onClick(); rt.flush()
+  findHost(rt.node, (n) => n.props.id === 'la-i-paths').props.onChange({ target: { value: '/h/x.md' } })
+  rt.flush()
+  findHost(rt.node, (n) => n.props.id === 'la-intake-form').props.onSubmit({ preventDefault() {} })
+  await settle(rt, 8)
+  assert.match(textOf(rt.node), /入库 0 条，重复待定 1 条，失败 0 条/)
+  assert.match(textOf(rt.node), /同名 · ideas|同名 · 想法库/)
+  assert.equal(findButton(rt.node, '选择更新 / 保留 / 跳过'), null, 'no token, no proposal dialog entry')
+  assert.equal(findButton(rt.node, '跳过'), null, 'a token-less duplicate is not silently skipped')
+  rt.dispose()
+})
+
+test('intake: duplicate update with an attached replacement file opens the real ProposalDialog without any replace-file option', async t => {
+  const attachment = { mode: 'managed', file: 'originals/notes.md', sha256: 'f'.repeat(64), size: 321 }
+  const before = { id: 'a9', name: '笔记', library: 'tools', lifecycle: 'active', tags: ['笔记'], storage: { mode: 'reference', root: 'docs', path: 'notes.md' }, summary: '旧摘要' }
+  const after = { ...before, summary: '新摘要', tags: ['笔记', '整理'], storage: attachment }
+  const dup = { committed: false, duplicate: true, token: 'dup-att', op: 'update', rel: 'tools/a9', before, after, sourceFile: '/host/notes.md', sourceDigest: 'd'.repeat(64), warnings: [], expiresAt: new Date(Date.now() + 600000).toISOString() }
+  const { mock, rt } = await bootReady(({ action, input }) => {
+    if (action === 'catalog') return { ok: true, result: readyCatalog() }
+    if (action === 'search') return { ok: true, result: { items: [], total: 0 } }
+    if (action === 'intake') return { ok: true, result: dup }
+    if (action === 'commit') return { ok: true, result: { id: 'a9', indexed: true } }
+    throw new Error('unexpected ' + action)
+  }, makeHost())
+  t.after(() => { rt.dispose(); mock.restore() })
+  findButton(rt.node, '收集资产').props.onClick(); rt.flush()
+  findHost(rt.node, (n) => n.props.id === 'la-i-paths').props.onChange({ target: { value: '/host/notes.md' } })
+  rt.flush()
+  findHost(rt.node, (n) => n.props.id === 'la-intake-form').props.onSubmit({ preventDefault() {} })
+  await settle(rt, 8)
+  findButton(rt.node, '选择更新 / 保留 / 跳过').props.onClick(); rt.flush()
+  const dialogs = findAll(rt.node, (n) => n.kind === 'host' && n.props.role === 'dialog')
+  const dialog = dialogs.find((n) => textOf(n).includes('只会更新这条资产的描述信息'))
+  assert.ok(dialog, 'proposal dialog is open')
+  const dialogText = textOf(dialog)
+  assert.match(dialogText, /资产 ID|资产ID|a9/, 'standard proposal fields are shown')
+  assert.match(dialogText, /旧摘要/, 'before value of the description is shown')
+  assert.match(dialogText, /新摘要/, 'after value of the description is shown')
+  assert.match(dialogText, /存储方式/, 'storage change is part of the diff')
+  assert.match(textOf(dialog), /编辑描述/, 'op is update')
+  assert.match(textOf(dialog), /只会更新这条资产的描述信息，保留原文件，不会导入你这次选择的新文件/)
+  assert.match(textOf(dialog), /\/host\/notes\.md/, 'source file is shown')
+  assert.match(textOf(dialog), /新摘要/, 'proposed description diff is shown')
+  assert.equal(findButton(dialog, '手动编辑并替换文件'), null, 'manually replacing the file is not offered')
+  assert.equal(findAll(dialog, (n) => n.kind === 'host' && n.type === 'button' && textOf(n).includes('替换')).length, 0)
+  const confirm = findButton(dialog, '确认提交')
+  assert.equal(!!confirm.props.disabled, false, 'update can be chosen')
+  confirm.props.onClick(); await settle(rt, 8)
+  const commit = mock.calls.find((c) => c.body.action === 'commit')
+  assert.equal(commit.body.input.token, 'dup-att')
+  assert.deepEqual(Object.keys(commit.body.input), ['token'], 'update keeps the original file; no new attachment is sent for commit')
+  rt.dispose()
+})
+
+test('intake: row skip calls reject, keeps the duplicate pending and the summary unchanged when reject fails', async t => {
+  const dup = { committed: false, token: 'dup-err', op: 'update', rel: 'tools/a2', before: { id: 'a2', name: '旧名', library: 'tools', tags: [] }, after: { id: 'a2', name: '新名', library: 'tools', tags: [] }, expiresAt: new Date(Date.now() + 600000).toISOString() }
+  let rejectCalls = 0
+  const { mock, rt } = await bootReady(({ action }) => {
+    if (action === 'catalog') return { ok: true, result: readyCatalog() }
+    if (action === 'search') return { ok: true, result: { items: [], total: 0 } }
+    if (action === 'intake') return { ok: true, result: dup }
+    if (action === 'reject') {
+      rejectCalls++
+      if (rejectCalls === 1) return { ok: false, error: { code: 'TOKEN_EXPIRED', message: '提案已过期' } }
+      return { ok: true, result: { rejected: true } }
+    }
+    throw new Error('unexpected ' + action)
+  }, makeHost())
+  t.after(() => { rt.dispose(); mock.restore() })
+  findButton(rt.node, '收集资产').props.onClick(); rt.flush()
+  findHost(rt.node, (n) => n.props.id === 'la-i-paths').props.onChange({ target: { value: '/h/x.md' } })
+  rt.flush()
+  findHost(rt.node, (n) => n.props.id === 'la-intake-form').props.onSubmit({ preventDefault() {} })
+  await settle(rt, 8)
+  assert.match(textOf(rt.node), /入库 0 条，重复待定 1 条，失败 0 条/)
+  const rowSkip = () => findAll(rt.node, (n) => n.kind === 'host' && n.type === 'button' && textOf(n).trim() === '跳过')[0]
+  rowSkip().props.onClick(); await settle(rt, 8)
+  assert.equal(rejectCalls, 1, 'row skip dispatches reject for the token')
+  assert.equal(mock.calls.filter((c) => c.body.action === 'reject')[0].body.input.token, 'dup-err')
+  assert.match(textOf(rt.node), /跳过失败：提案已过期/, 'reject error is shown')
+  assert.match(textOf(rt.node), /入库 0 条，重复待定 1 条，失败 0 条/)
+  assert.ok(rowSkip(), 'row stays pending after a failed skip')
+  assert.equal(rowSkip().props.disabled, false, 'skip can be retried')
+  rowSkip().props.onClick(); await settle(rt, 8)
+  assert.equal(rejectCalls, 2)
+  assert.match(textOf(rt.node), /入库 0 条，重复待定 0 条，失败 0 条；已跳过 1 条/)
+  assert.equal(rowSkip(), undefined, 'skipped row has no more choices')
+  rt.dispose()
 })

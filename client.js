@@ -381,7 +381,43 @@
       'dock.more': '还有 {n} 条待处理',
       'dock.committed': '已提交「{name}」',
       'dock.rejected': '已放弃「{name}」',
-      'dock.error': '操作失败：{message}'
+      'dock.error': '操作失败：{message}',
+      'intake.title': '收集资产文件',
+      'intake.subtitle': '逐条自动分类、查重并提炼五要素：新内容直接正式入库；重复内容进入提案，由你选择更新、保留或跳过。',
+      'intake.pathLabel': '主机上的文件绝对路径（每行一个，可批量）',
+      'intake.pathPlaceholder': '/data/notes.md',
+      'intake.pathHint': '文件读取和写入都发生在运行 DSH 的主机上；仅 UTF-8 文本（≤256 KiB），多个文件按行逐条处理，单个失败不影响其余文件。',
+      'intake.libraryLabel': '目标库（可选）',
+      'intake.libraryAuto': '自动分类',
+      'intake.notice': '仅支持 UTF-8 编码的纯文本文件，单个不超过 256 KiB。可读文本内容会发送给你在 DSH 中配置的模型，用于自动分类和提炼五要素；点击下方按钮即表示你同意发送。其他格式（图片、压缩包、PDF、Office 文档等）或超限文件不会被自动归档或发送，请改用手动收集。',
+      'intake.submit': '使用模型整理并入库',
+      'intake.working': '正在处理 {done}/{total}…',
+      'intake.noPath': '请至少填写一个文件的主机绝对路径。',
+      'intake.manualLink': '需要手动填写字段、原位引用或受限证据 ZIP？改用手动收集',
+      'intake.close': '关闭',
+      'intake.summaryTitle': '处理结果：入库 {committed} 条，重复待定 {duplicate} 条，失败 {failed} 条',
+      'intake.col.committed': '已直接入库',
+      'intake.col.duplicate': '重复，待你决定',
+      'intake.col.failed': '失败 / 异常',
+      'intake.okCommitting': '正在处理…',
+      'intake.okRow': '已入库 · {rel}{indexedText}',
+      'intake.indexedYes': '（已建索引）',
+      'intake.indexedNo': '（文件已落盘，索引待修复）',
+      'intake.dupRow': '重复：{name} · {library}',
+      'intake.dupEdit': '选择更新 / 保留 / 跳过',
+      'intake.skipped': '已跳过，保持现有资产不变。',
+      'intake.skip': '跳过',
+      'intake.again': '继续收集',
+      'intake.dupCleared': '已处理。',
+      'intake.dupPending': '待你决定',
+      'intake.dupNoToken': '重复，但未生成可处理的提案，本次未改动现有资产。',
+      'intake.updateNote': '选择更新只会更新这条资产的描述信息，保留原文件，不会导入你这次选择的新文件。',
+      'intake.skipWorking': '正在跳过…',
+      'intake.skipFailed': '跳过失败：{message}',
+      'intake.keep': '保留现有资产（不写入任何改动）。',
+      'intake.summaryDecided': '；已跳过 {skipped} 条，已处理 {cleared} 条',
+      'intake.failRow': '{path}：{message}',
+      'intake.toastDone': '入库 {committed} 条，重复 {duplicate} 条，失败 {failed} 条'
     },
     en: {
       'app.title': 'Local Assets',
@@ -748,7 +784,43 @@
       'dock.more': '{n} more pending',
       'dock.committed': 'Committed “{name}”',
       'dock.rejected': 'Discarded “{name}”',
-      'dock.error': 'Action failed: {message}'
+      'dock.error': 'Action failed: {message}',
+      'intake.title': 'Collect asset files',
+      'intake.subtitle': 'Each file is classified, deduplicated and distilled automatically: new content goes straight into the library; duplicates open a proposal where you choose update, keep or skip.',
+      'intake.pathLabel': 'Absolute file paths on the host (one per line, batch supported)',
+      'intake.pathPlaceholder': '/data/notes.md',
+      'intake.pathHint': 'Files are read and written on the machine that runs DSH. UTF-8 text up to 256 KiB only; files are processed one by one and one failure does not stop the rest.',
+      'intake.libraryLabel': 'Target library (optional)',
+      'intake.libraryAuto': 'Classify automatically',
+      'intake.notice': 'Only UTF-8 plain-text files up to 256 KiB are supported. Readable text is sent to the model configured in DSH for automatic classification and five-field extraction; clicking the button below means you agree to send it. Other formats (images, archives, PDF, Office documents and so on) or oversized files are neither archived automatically nor sent; collect them manually instead.',
+      'intake.submit': 'Organize with the model and import',
+      'intake.working': 'Processing {done}/{total}…',
+      'intake.noPath': 'Enter at least one absolute file path on the host.',
+      'intake.manualLink': 'Need to type fields yourself, use an in-place reference or an evidence ZIP? Collect manually',
+      'intake.close': 'Close',
+      'intake.summaryTitle': 'Results: {committed} committed, {duplicate} duplicates to decide, {failed} failed',
+      'intake.col.committed': 'Committed directly',
+      'intake.col.duplicate': 'Duplicates waiting for you',
+      'intake.col.failed': 'Failed / exceptions',
+      'intake.okCommitting': 'Processing…',
+      'intake.okRow': 'Committed · {rel}{indexedText}',
+      'intake.indexedYes': ' (indexed)',
+      'intake.indexedNo': ' (file written, index needs repair)',
+      'intake.dupRow': 'Duplicate: {name} · {library}',
+      'intake.dupEdit': 'Choose update / keep / skip',
+      'intake.skipped': 'Skipped; the existing asset is unchanged.',
+      'intake.skip': 'Skip',
+      'intake.again': 'Collect more',
+      'intake.dupCleared': 'Handled.',
+      'intake.dupPending': 'Waiting for your decision',
+      'intake.dupNoToken': 'Duplicate without an actionable proposal; existing assets were not changed.',
+      'intake.updateNote': 'Updating only changes this asset’s description. The original file is kept and the new file you selected is not imported.',
+      'intake.skipWorking': 'Skipping…',
+      'intake.skipFailed': 'Skip failed: {message}',
+      'intake.keep': 'Keeping the existing asset writes no change.',
+      'intake.summaryDecided': '; {skipped} skipped, {cleared} handled',
+      'intake.failRow': '{path}: {message}',
+      'intake.toastDone': '{committed} committed, {duplicate} duplicates, {failed} failed'
     }
   }
 
@@ -1086,6 +1158,70 @@
       return { ok: true, value: v }
     } catch (_) { return { ok: false } }
   }
+  // One absolute path per line. Paths on the host may contain spaces, so a line
+  // is one file unless it is written as quoted "a b" / "c d".
+  function parseIntakePaths(text) {
+    if (typeof text !== 'string') return []
+    var out = []
+    var lines = text.split(/\r?\n/)
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i].trim()
+      if (!line) continue
+      var many = line.match(/"([^"\n]+)"/g)
+      var parts = many && many.length > 1 ? many.map(function (m) { return m.slice(1, -1) }) : [line.replace(/^"(.*)"$/, '$1')]
+      for (var j = 0; j < parts.length; j++) {
+        var p = parts[j].trim()
+        if (p && out.indexOf(p) < 0) out.push(p)
+      }
+    }
+    return out
+  }
+  function buildIntakeInput(path, library, evidence) {
+    var sourceFile = trimStr(path)
+    if (!sourceFile) return null
+    var input = { sourceFile: sourceFile }
+    var lib = trimStr(library)
+    if (lib) input.library = lib
+    if (evidence === true) input.evidence = true
+    return input
+  }
+  // A committed result is {committed:true,receipt}; a duplicate is the standard
+  // proposal preview (committed:false) carrying a token the proposal dialog uses.
+  function classifyIntakeResult(res) {
+    if (res && res.committed === true) return { kind: 'committed', receipt: res.receipt || null }
+    if (res && res.committed === false) {
+      if (typeof res.token === 'string' && res.token) return { kind: 'duplicate', proposal: res }
+      return { kind: 'duplicate', proposal: res, noToken: true, items: Array.isArray(res.items) ? res.items.length : 0 }
+    }
+    return { kind: 'failed', message: 'Unexpected intake response', code: 'BAD_RESPONSE' }
+  }
+  // Serial, one file at a time, so a slow file never stalls the rest. Each step
+  // is captured independently: a throw becomes a failed row and the queue goes on.
+  async function runIntakeQueue(items, call, onProgress) {
+    var results = []
+    for (var i = 0; i < items.length; i++) {
+      var item = items[i]
+      try {
+        var res = await call(item.input, item)
+        results.push(Object.assign({ path: item.path }, classifyIntakeResult(res)))
+      } catch (err) {
+        results.push({ path: item.path, kind: 'failed', message: (err && err.message) || 'failed', code: (err && err.code) || null })
+      }
+      if (typeof onProgress === 'function') onProgress(i + 1, items.length, results[results.length - 1])
+    }
+    return results
+  }
+  function summarizeIntake(results) {
+    var out = { committed: 0, duplicate: 0, failed: 0 }
+    var list = Array.isArray(results) ? results : []
+    for (var i = 0; i < list.length; i++) {
+      var k = list[i] && list[i].kind
+      if (k === 'committed') out.committed++
+      else if (k === 'duplicate') out.duplicate++
+      else out.failed++
+    }
+    return out
+  }
 
   var helpers = {
     NS: NS,
@@ -1113,7 +1249,12 @@
     ruleDedupEnabled: ruleDedupEnabled,
     effectiveBool: effectiveBool,
     diffMeta: diffMeta,
-    parseJsonObject: parseJsonObject
+    parseJsonObject: parseJsonObject,
+    parseIntakePaths: parseIntakePaths,
+    buildIntakeInput: buildIntakeInput,
+    classifyIntakeResult: classifyIntakeResult,
+    runIntakeQueue: runIntakeQueue,
+    summarizeIntake: summarizeIntake
   }
 
   var ICON_PATHS = {
@@ -1985,6 +2126,7 @@
             })):null,
           Object.keys(review).length||pick?h(Button,{size:'sm',disabled:!!busy,onClick:function(){preview({})}},t('review.reset')):null,
           busy==='preview'?h(Spinner):null,
+          !isNew && props.updateNote ? h(Notice, { tone: 'warn' }, props.updateNote) : null,
           isNew ? h(Notice, { tone: 'info' }, t('proposal.newAsset')) : null,
           h('section', { className: 'la-detail-section' },
             h('h3', { className: 'la-section-title' }, t('proposal.changes')),
@@ -2165,6 +2307,181 @@
         h('span', { className: 'la-flex-spacer' }),
         h(Button, { variant: 'primary', icon: 'check', type: 'submit', form: formId, busy: busy, disabled: busy }, busy ? t('create.working') : t(isEdit ? 'create.submit.update' : 'create.submit.create')))
       return h(Modal, { title: t(isEdit ? 'create.title.update' : 'create.title.create'), subtitle: t(isEdit ? 'create.subtitle.update' : 'create.subtitle.create'), size: 'lg', onClose: busy ? undefined : props.onClose, busy: busy, footer: footer, closeLabel: t('app.close'), alert: error || null }, body)
+    }
+
+    /* Normal entry: host-path intake. New content is committed directly by the
+       host; duplicates come back as standard proposal previews and reuse the
+       proposal dialog (update / keep / skip). The manual form stays available. */
+    function IntakeModal(props) {
+      var catalog = props.catalog
+      var libs = catalogLibraries(catalog)
+      var [pathsText, setPathsText] = useState('')
+      var [library, setLibrary] = useState(function () {
+        return props.defaultLibrary && libs.some(function (l) { return l.id === props.defaultLibrary }) ? props.defaultLibrary : ''
+      })
+      var [view, setView] = useState('form') // form | running | done
+      var [progress, setProgress] = useState({ done: 0, total: 0 })
+      var [results, setResults] = useState([])
+      var [items, setItems] = useState([])
+      var [error, setError] = useState(null)
+      var [dupChoice, setDupChoice] = useState(null)
+      var [skipBusy, setSkipBusy] = useState(null)
+      var skipBusyRef = useRef(null)
+      var [dupError, setDupError] = useState(null)
+      var aliveRef = useRef(true)
+      useEffect(function () { aliveRef.current = true; return function () { aliveRef.current = false } }, [])
+
+      function patchResult(index, changes) {
+        setResults(function (prev) {
+          return prev.map(function (r, i) { return i === index ? Object.assign({}, r, changes) : r })
+        })
+      }
+
+      async function start() {
+        if (view === 'running') return
+        var paths = parseIntakePaths(pathsText)
+        if (!paths.length) { setError(t('intake.noPath')); return }
+        setError(null)
+        var queue = paths.map(function (p) { return { path: p, input: buildIntakeInput(p, library, false) } })
+        setItems(queue)
+        setResults([])
+        setProgress({ done: 0, total: queue.length })
+        setView('running')
+        await runIntakeQueue(queue, function (input) {
+          return dispatch('intake', input)
+        }, function (done, total, result) {
+          if (!aliveRef.current) return
+          setProgress({ done: done, total: total })
+          setResults(function (prev) { return prev.concat([result]) })
+        })
+        if (!aliveRef.current) return
+        setView('done')
+        notifyCatalogChanged()
+        if (props.onDone) props.onDone()
+      }
+
+      async function skipDuplicate(index) {
+        if (skipBusyRef.current) return
+        var token = results[index] && results[index].proposal && results[index].proposal.token
+        if (!token) return
+        skipBusyRef.current = index
+        setSkipBusy(index)
+        setDupError(null)
+        try {
+          await dispatch('reject', { token: token })
+          if (!aliveRef.current) return
+          patchResult(index, { duplicateState: 'skipped' })
+          if (props.onToast) props.onToast('info', t('intake.skipped'))
+          if (props.onChanged) props.onChanged()
+        } catch (err) {
+          if (!aliveRef.current) return
+          setDupError({ index: index, message: t('intake.skipFailed', { message: formatError(err) }) })
+        } finally {
+          skipBusyRef.current = null
+          if (aliveRef.current) setSkipBusy(null)
+        }
+      }
+      function openDuplicate(index, proposal) {
+        var original = results[index]
+        setDupChoice({ index: index, proposal: proposal, from: { rel: original && original.receipt && original.receipt.rel } })
+      }
+
+      if (view === 'form') {
+        var body = h('form', { id: 'la-intake-form', className: 'la-form', onSubmit: function (e) { e.preventDefault(); start() }, noValidate: true },
+          error ? h(Notice, { tone: 'error' }, error) : null,
+          h('div', { className: 'la-form-section' },
+            h('div', { className: 'la-form-grid' },
+              h(Field, { id: 'la-i-paths', label: t('intake.pathLabel'), htmlFor: 'la-i-paths', requiredMark: true, hint: t('intake.pathHint') },
+                h('textarea', { id: 'la-i-paths', className: 'la-textarea la-mono', rows: 5, value: pathsText, placeholder: t('intake.pathPlaceholder'), onChange: function (e) { setPathsText(e.target.value); if (error) setError(null) }, autoComplete: 'off', spellCheck: 'false', 'data-autofocus': 'true' })),
+              libs.length ? h(Field, { id: 'la-i-library', label: t('intake.libraryLabel'), htmlFor: 'la-i-library', optional: true },
+                h('select', { id: 'la-i-library', className: 'la-select', value: library, onChange: function (e) { setLibrary(e.target.value) } },
+                  h('option', { value: '' }, t('intake.libraryAuto')),
+                  libs.map(function (l) { return h('option', { key: l.id, value: l.id }, libLabel(l)) }))) : null),
+            h('div', { className: 'la-form-section' },
+              h(Notice, { tone: 'warn' }, t('intake.notice'))),
+            props.onManual ? h('p', { className: 'la-form-note' },
+              h('button', { type: 'button', className: 'la-dock-link', onClick: props.onManual }, t('intake.manualLink'))) : null))
+        var footer = h(React.Fragment, null,
+          h(Button, { variant: 'ghost', onClick: props.onClose }, t('intake.close')),
+          h('span', { className: 'la-flex-spacer' }),
+          h(Button, { variant: 'primary', icon: 'check', type: 'submit', form: 'la-intake-form' }, t('intake.submit')))
+        return h(Modal, { title: t('intake.title'), subtitle: t('intake.subtitle'), size: 'lg', onClose: props.onClose, footer: footer, closeLabel: t('intake.close'), alert: null }, body)
+      }
+
+      var summary = summarizeIntake(results)
+      // Rows whose duplicate was decided (skipped / committed) are no longer waiting.
+      summary.duplicate = results.filter(function (r) { return r.kind === 'duplicate' && r.duplicateState !== 'skipped' && r.duplicateState !== 'cleared' }).length
+      summary.skipped = results.filter(function (r) { return r.duplicateState === 'skipped' }).length
+      summary.cleared = results.filter(function (r) { return r.duplicateState === 'cleared' }).length
+      var committedRows = [], duplicateRows = [], failedRows = []
+      results.forEach(function (r, i) {
+        var displayPath = r.path
+        if (r.kind === 'committed') {
+          var receipt = r.receipt || {}
+          var indexedText = receipt.indexed === false ? t('intake.indexedNo') : t('intake.indexedYes')
+          committedRows.push(h('li', { key: 'c' + i, className: 'la-mono la-break', 'data-intake-row': 'committed' },
+            h('span', null, t('intake.okRow', { rel: receipt.rel || receipt.id || displayPath, indexedText: indexedText }))))
+        } else if (r.kind === 'duplicate') {
+          var p = r.proposal
+          var after = (p && p.after) || {}
+          var proposed = (p && p.after) || (Array.isArray(p && p.items) && p.items[0] && p.items[0].after) || {}
+          var state = r.duplicateState || (p && p.token ? 'pending' : r.noToken ? 'noToken' : 'unusable')
+          duplicateRows.push(h('li', { key: 'd' + i, 'data-intake-row': 'duplicate' },
+            h('div', { className: 'la-mono la-break la-muted' }, displayPath),
+            h('div', null, t('intake.dupRow', { name: proposed.name || p.rel || '—', library: proposed.library ? libraryName(catalog, proposed.library) : '—' })),
+            h('div', { className: 'la-review-row' },
+              state === 'pending' ? h(Button, { size: 'sm', variant: 'primary', icon: 'check', disabled: !!dupChoice, onClick: function () { openDuplicate(i, p) } }, t('intake.dupEdit')) : null,
+              state === 'pending' ? h(Button, { size: 'sm', variant: 'ghost', busy: skipBusy === i, disabled: !!dupChoice || skipBusy !== null, onClick: function () { skipDuplicate(i) } }, t('intake.skip')) : null,
+              state === 'pending' ? h('span', { className: 'la-muted' }, t('intake.dupPending')) : null,
+              state === 'skipped' ? h('span', { className: 'la-muted' }, t('intake.skipped')) : null,
+              state === 'cleared' ? h('span', { className: 'la-muted' }, t('intake.dupCleared')) : null,
+              state === 'noToken' ? h('div', null, h('span', { className: 'la-muted' }, t('intake.dupNoToken')), r.items ? h('span', { className: 'la-muted' }, ' (' + r.items + ')') : null) : null,
+              state === 'unusable' ? h('span', { className: 'la-muted' }, t('intake.dupPending')) : null),
+            dupError && dupError.index === i ? h('div', { role: 'alert', 'data-intake-error': 'skip' }, h(Notice, { tone: 'error' }, dupError.message)) : null))
+        } else {
+          failedRows.push(h('li', { key: 'f' + i, className: 'la-break', 'data-intake-row': 'failed' },
+            t('intake.failRow', { path: displayPath, message: r.message || t('common.unknown') })))
+        }
+      })
+      var running = view === 'running'
+      var list = h('div', { className: 'la-form-section' },
+        h(Notice, { tone: failedRows.length ? 'warn' : 'success' }, running ? t('intake.working', { done: progress.done, total: progress.total }) : t('intake.summaryTitle', summary) + (summary.skipped || summary.cleared ? t('intake.summaryDecided', { skipped: summary.skipped, cleared: summary.cleared }) : '')),
+        committedRows.length ? h('section', { className: 'la-detail-section' }, h('h3', { className: 'la-section-title' }, t('intake.col.committed') + ' (' + committedRows.length + ')'), h('ul', { className: 'la-warn-list' }, committedRows)) : null,
+        duplicateRows.length ? h('section', { className: 'la-detail-section' }, h('h3', { className: 'la-section-title' }, t('intake.col.duplicate') + ' (' + duplicateRows.length + ')'), h('ul', { className: 'la-warn-list' }, duplicateRows)) : null,
+        failedRows.length ? h('section', { className: 'la-detail-section' }, h('h3', { className: 'la-section-title' }, t('intake.col.failed') + ' (' + failedRows.length + ')'), h('ul', { className: 'la-warn-list' }, failedRows)) : null,
+        running && !results.length ? h('div', { className: 'la-loading-inline' }, h(Spinner), h('span', null, t('intake.working', { done: progress.done, total: progress.total }))) : null)
+      var doneFooter = h(React.Fragment, null,
+        h(Button, { variant: 'ghost', onClick: function () { setView('form'); setResults([]); setProgress({ done: 0, total: 0 }); setDupChoice(null) }, disabled: running }, t('intake.again')),
+        h('span', { className: 'la-flex-spacer' }),
+        h(Button, { variant: 'primary', icon: 'check', onClick: props.onClose, disabled: running }, t('intake.close')))
+      var dupDialog = dupChoice ? h(ProposalDialog, {
+        key: dupChoice.proposal.token,
+        catalog: catalog,
+        proposal: dupChoice.proposal,
+        updateNote: t('intake.updateNote'),
+        onClose: function () { setDupChoice(null) },
+        onCommitted: function (res) {
+          var idx = dupChoice.index
+          var name = proposalDisplayName(dupChoice.proposal)
+          setDupChoice(null)
+          patchResult(idx, { duplicateState: 'cleared' })
+          if (props.onToast) {
+            var indexed = !(res && res.indexed === false)
+            props.onToast(indexed ? 'success' : 'info', t(indexed ? 'proposal.committedIndexed' : 'proposal.committedPending', { name: name }))
+          }
+          if (props.onChanged) props.onChanged()
+        },
+        onRejected: function () {
+          var idx = dupChoice.index
+          setDupChoice(null)
+          patchResult(idx, { duplicateState: 'skipped' })
+          if (props.onToast) props.onToast('info', t('proposal.rejected'))
+          if (props.onChanged) props.onChanged()
+        }
+      }) : null
+      return h(React.Fragment, null,
+        h(Modal, { title: t('intake.title'), subtitle: t('intake.subtitle'), size: 'lg', onClose: running ? undefined : props.onClose, busy: running, footer: running ? null : doneFooter, closeLabel: t('intake.close'), alert: null }, list),
+        dupDialog)
     }
 
     function LibraryEditor(props) {
@@ -2412,6 +2729,7 @@
       var [refreshKey, setRefreshKey] = useState(0)
       var [proposal, setProposal] = useState(null)
       var [createState, setCreateState] = useState(null)
+      var [intakeOpen, setIntakeOpen] = useState(false)
       var [libraryState, setLibraryState] = useState(null)
       var [ruleState, setRuleState] = useState(null)
       var [focusLibrary, setFocusLibrary] = useState('')
@@ -2584,7 +2902,7 @@
         panel = h(AssetsTab, {
           catalog: catalog, refreshKey: refreshKey, focusLibrary: focusLibrary, onLibraryChange: setFocusLibrary,
           onOpen: function (id) { setDetailId(id) },
-          onCollect: function () { setCreateState({ mode: 'create', library: focusLibrary }) },
+          onCollect: function () { setIntakeOpen(true) },
           onAddLibrary: function () { setLibraryState({ kind: 'add' }) },
           onRenameLibrary: function (lib) { setLibraryState({ kind: 'rename', lib: lib }) },
         })
@@ -2611,7 +2929,7 @@
             h('p', { className: 'la-subtitle' }, t('app.subtitle'))),
           h('div', { className: 'la-hero-actions' },
             h(Button, { variant: 'secondary', icon: 'refresh', busy: refreshing, onClick: function () { reload() }, title: t('header.refreshTitle') }, t('app.refresh')),
-            h(Button, { variant: 'primary', icon: 'plus', onClick: function () { setCreateState({ mode: 'create', library: focusLibrary }) } }, t('header.collect')))),
+            h(Button, { variant: 'primary', icon: 'plus', onClick: function () { setIntakeOpen(true) } }, t('header.collect')))),
         h('div', { className: 'la-stats' },
           h('div', { className: 'la-stat' },
             h('span', { className: 'la-stat-icon la-tone-violet' }, h(Icon, { name: 'folder', size: 19 })),
@@ -2641,6 +2959,16 @@
         detailId ? h(DetailModal, { assetId: detailId, catalog: catalog, onClose: function () { setDetailId(null) }, onEdit: function (row) { setDetailId(null); setCreateState({ mode: 'edit', row: row }) }, onProposal: openProposalFromDetail, onToast: pushToast }) : null,
         proposal ? h(ProposalDialog, { key: proposal.token, catalog:catalog, proposal: proposal, onClose: function () { setProposal(null); reload() }, onCommitted: handleCommitted, onRejected: handleRejected }) : null,
         createState ? h(CreateModal, { key: createState.mode + (createState.row ? ':' + createState.row.meta.id : ''), mode: createState.mode, row: createState.row, defaultLibrary: createState.library, catalog: catalog, onClose: function () { setCreateState(null) }, onProposal: function (res) { setCreateState(null); setProposal(res) } }) : null,
+        intakeOpen ? h(IntakeModal, {
+          key: 'intake',
+          catalog: catalog,
+          defaultLibrary: focusLibrary,
+          onClose: function () { setIntakeOpen(false); reload() },
+          onManual: function () { setIntakeOpen(false); setCreateState({ mode: 'create', library: focusLibrary }) },
+          onToast: pushToast,
+          onDone: function () { reload() },
+          onChanged: function () { notifyCatalogChanged(); reload() }
+        }) : null,
         libraryState ? h(LibraryEditor, { key: libraryState.kind + ':' + (libraryState.lib ? libraryState.lib.id : ''), kind: libraryState.kind, lib: libraryState.lib, catalog: catalog, onClose: function () { setLibraryState(null) }, onSaved: handleLibrarySaved }) : null,
         ruleState ? h(RuleEditor, { key: ruleState.kind + ':' + (ruleState.lib ? ruleState.lib.id : 'global'), kind: ruleState.kind, lib: ruleState.lib, catalog: catalog, onClose: function () { setRuleState(null) }, onSaved: handleRuleSaved }) : null,
         h(ToastRegion, { toast: toast, onDismiss: function () { setToast(null) } }))

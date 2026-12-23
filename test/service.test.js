@@ -7,6 +7,53 @@ import {zipSync,strToU8} from 'fflate'
 import {createService} from '../service.js'
 import {Catalog} from '../catalog.js'
 import {fields} from '../rules.js'
+import {createHash} from 'node:crypto'
+
+const complete={library:'tools',name:'收据整理器',tags:['收据'],summary:'整理收据并分类',source:'收据工具说明.md',status:'仅阅读，未实测',notes:'支持按月份导出收据分类表'}
+async function intakePlan(d,patch=complete,extra={}){
+  const {dedupToken}=await d('search',{groups:['收据','分类']})
+  return {op:'create',patch,dedupToken,...extra}
+}
+test('direct creation requires host authority, five fields and a fresh search; duplicates become proposals',async t=>{
+  const {d,u}=await setup(t)
+  const spoof=await d('plan',await intakePlan(d,{...complete,lifecycle:'active'},{actor:'requested'}))
+  assert.ok(spoof.token&&!spoof.committed)
+  await assert.rejects(d('commit',{token:spoof.token},'requested'),/仅支持新建/)
+  await assert.rejects(d('plan',{op:'create',patch:complete},'requested'),/查重/)
+  for(const k of fields){
+    const patch={...complete};delete patch[k]
+    await assert.rejects(d('plan',await intakePlan(d,patch),'requested'),/缺少必填字段/)
+  }
+  assert.equal((await d('search')).total,0)
+  const request=await intakePlan(d)
+  const saved=await d('plan',request,'requested')
+  assert.ok(saved.committed&&saved.receipt.indexed)
+  assert.equal(saved.after.lifecycle,'active')
+  await assert.rejects(d('plan',request,'requested'),/查重/)
+  const dup=await d('plan',await intakePlan(d,{...complete,name:'不同标题',library:'ideas'}),'requested')
+  assert.ok(!dup.committed&&dup.token)
+  assert.equal(dup.relatedAssets[0].id,saved.receipt.id)
+  await u('reject',{token:dup.token})
+  assert.equal((await d('search')).total,1)
+})
+test('upload binds extraction to source bytes; duplicate update retains original attachment',async t=>{
+  const {base,d,u}=await setup(t)
+  const sourceFile=join(base,'sample.txt')
+  const plan=async text=>intakePlan(d,{...complete,notes:text},{sourceFile,expectedDigest:createHash('sha256').update(text).digest('hex')})
+  await writeFile(sourceFile,'原文')
+  await assert.rejects(d('plan',await plan('不同'),'upload'),/文件内容已变化/)
+  await assert.rejects(d('plan',await plan('原文'),'requested'),/文件导入/)
+  const saved=await d('plan',await plan('原文'),'upload')
+  await writeFile(sourceFile,'新内容')
+  const dup=await d('plan',await plan('新内容'),'upload')
+  assert.equal(dup.committed,false)
+  assert.ok(dup.relatedAssets[0].canUpdate)
+  const id=saved.receipt.id
+  await u('commit',{token:dup.token,review:{updateId:id}})
+  const updated=await u('read',{id,content:true})
+  assert.equal(updated.meta.notes,'新内容')
+  assert.equal(updated.text,'原文')
+})
 
 async function setup(t){
   const parent=await realpath(tmpdir()), base=await mkdtemp(join(parent,'local-assets-test-'))

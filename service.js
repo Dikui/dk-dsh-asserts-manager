@@ -176,7 +176,13 @@ export function createService({root,bindings={}}={}){
   }
   async function run(action,input,actor){
     const user=actor==='user'
-    check(user||actor==='agent','未知调用者')
+    // Only the host chooses an intake actor. Never derive authority from plan fields.
+    const upload=actor==='upload', intake=upload||actor==='requested'
+    check(user||actor==='agent'||intake,'未知调用者')
+    if(intake){
+      check(action==='plan'&&input.op==='create','自动入库仅支持新建')
+      check(!upload||(input.sourceFile&&!input.evidence),'自动整理仅支持普通文本文件')
+    }
     if(!root && action==='catalog')return {configured:false,libraries:[],issues:[],pending:[]}
     check(root&&isAbsolute(root)&&resolve(root)===root&&root!==parse(root).root,'请先设置专用资产根目录')
     check(user||['catalog','tags','search','read','plan','commit'].includes(action),'仅用户可操作')
@@ -339,7 +345,8 @@ export function createService({root,bindings={}}={}){
       const view=ownerView(p,state), next=structuredClone(state)
       let {after,rel}=view, version=p.version
       const {targetLibrary,updateId,decisions}=input.review??{}
-      if(targetLibrary||updateId)check(view.op==='create'&&!p.attachment&&after.storage.mode==='managed'&&!after.entry&&!(targetLibrary&&updateId),'该提案不能切换目标')
+      if(targetLibrary||updateId)check(view.op==='create'&&after.storage.mode==='managed'&&
+        ((!p.attachment&&!after.entry)||(updateId&&p.upload&&!p.attachment?.evidence))&&!(targetLibrary&&updateId),'该提案不能切换目标')
       if(targetLibrary){
         check(targetLibrary===view.alternativeLibrary,'备选库无效')
         after.library=targetLibrary;rel=[targetLibrary,...rel.split('/').slice(1)].join('/')
@@ -353,6 +360,7 @@ export function createService({root,bindings={}}={}){
         const {library,lifecycle,storage,entry,tags,...changes}=p.patch
         view.before=original.meta;view.op='update';rel=current.rel;version=original.version
         after=patchMeta(original.meta,changes,false);after.updated_at=view.after.updated_at
+        if(p.upload)view.warnings.push('仅更新描述，保留原文件，不导入新文件。')
       }
       if(p.withTags){
         const names=canonical([...resolveTags(next.tags,p.view,after.library,decisions),...p.retained],lookup(next.tags))
@@ -365,7 +373,7 @@ export function createService({root,bindings={}}={}){
       if(action==='preview')return {...view,after,rel}
       required(after,dest,p.attachment?.evidence)
       const {revision:latest}=await readConfig(root);check(latest===revision,'规范已更新')
-      await publishWithTags(root,{rel,meta:after,version,attachment:p.attachment},state,next)
+      await publishWithTags(root,{rel,meta:after,version,attachment:updateId?undefined:p.attachment},state,next)
       pending.delete(input.token)
       await persistPending().catch(()=>{})
       const result={id:after.id,rel,indexed:false}
@@ -391,13 +399,16 @@ export function createService({root,bindings={}}={}){
     check(action==='plan'&&['create','update','archive','restore','promote'].includes(input.op),'操作无效')
     check(create||row.version===input.version,'资产已修改，请重新读取')
     const promoteEvidence=user&&input.op==='promote'&&lib.id==='experience'&&!row.meta.evidence&&!!input.evidence&&!!input.sourceFile
-    check(!input.sourceFile || (user&&(create||promoteEvidence)),'文件导入仅限用户新建或经验库草稿转正补附日志 ZIP')
+    check(!input.sourceFile || upload || (user&&(create||promoteEvidence)),'文件导入仅限用户新建或经验库草稿转正补附日志 ZIP')
     check(!input.evidence || (input.sourceFile&&lib.id==='experience'&&(create||(input.op==='promote'&&!row.meta.evidence))),'请选择经验库和日志包')
     if(promoteEvidence)check(!row.meta.entry,'已有入口文件的草稿不能附加受限证据')
-    check(pending.size<100,'待确认提案过多')
     const now=new Date().toISOString(), id=create?randomUUID():row.meta.id
     const base=create?{id,schema_version:1,created_at:now,tags:[],storage:{mode:'managed'},lifecycle:'inbox'}:row.meta
     const patch={...input.patch}
+    if(intake){
+      check(!patch.lifecycle||patch.lifecycle==='active','自动入库必须为正式资产')
+      patch.lifecycle='active'
+    }
     check((input.library===undefined||input.library===lib.id)&&(!create||patch.library===undefined||patch.library===lib.id),'所属库不一致')
     if(create)patch.library=lib.id
     if(!user)check(!('storage' in patch||'entry' in patch),'Agent 仅能新建描述')
@@ -410,7 +421,7 @@ export function createService({root,bindings={}}={}){
     const retained=user||create?[]:base.tags.filter(n=>!map.has(key(n)))
     if(withTags)patch.tags=[...normalized.existingTags,...normalized.candidateTags.map(t=>t.name),...retained]
     const dedup=searches.get(input.dedupToken)
-    if(!user&&lib.dedup.enabled&&create){
+    if(!user&&(intake||lib.dedup.enabled)&&create){
       check(dedup&&dedup.revision===revision&&dedup.expires>Date.now(),'请先用 asset_search 的 groups 查重，并传入有效 dedupToken')
     }
     if(['archive','restore','promote'].includes(input.op))check(!Object.keys(patch).length)
@@ -422,6 +433,11 @@ export function createService({root,bindings={}}={}){
     if(input.op==='archive')after.lifecycle='archived'
     if(input.op==='restore')after.lifecycle='inbox'
     if(input.op==='promote')after.lifecycle='active'
+    if(intake){
+      required(after,{...lib,required:fields},false)
+      for(const k of fields.slice(1))check(!/^(?:暂无|未知|待补充|无|未提供|n\/a|tbd|[-—]+)$/i.test(after[k].trim()),`请补充真实的 ${k}`)
+      check(after.summary.trim()!==after.notes.trim(),'备注需要提供摘要以外的细节')
+    }
     required(after,lib,input.evidence)
     const category=input.category||'';check(!category||(text(category,256)&&category.split('/').every(slug)),'分类目录格式不正确')
     const rel=create?[lib.id,category,id].filter(Boolean).join('/'):row.rel
@@ -430,43 +446,52 @@ export function createService({root,bindings={}}={}){
     if(input.sourceFile){
       check(after.storage.mode==='managed','外部引用不可附加导入文件')
       attachment=await sourceInfo(input.sourceFile,!!input.evidence)
+      if(upload)check(input.expectedDigest===attachment.digest,'文件内容已变化，请重新整理')
       if(input.evidence){delete after.entry;warnings.push('原始 ZIP 受限，仅检查目录与缺件标记，不能证明完整。')}
       else after.entry=`content/${attachment.name}`
     }
     const similar=[]
     const hits=new Set(relatedAssets.map(x=>typeof x==='string'?x:x?.id))
-    if(create&&lib.dedup.enabled){
+    if(create&&(intake||lib.dedup.enabled)){
       for(const r of catalog.search({q:after.name,allowedLibraries:ids,discoveryOnly:!user,limit:5}).items)hits.add(r.meta.id)
       if(hits.size>relatedAssets.length)warnings.push('可能存在同名资产，请先核对。')
+      if(intake){
+        const prior=hits.size
+        for(const r of catalog.search({source:after.source,allowedLibraries:ids,limit:5}).items)hits.add(r.meta.id)
+        if(hits.size>prior)warnings.push('存在相同来源，请核对是否重复。')
+        if(upload&&hits.size)warnings.push('选择更新时仅更新描述，保留原文件，不导入新文件。')
+      }
     }
     for(const hit of hits){
       const r=catalog.get(hit)
       check(r&&ids.includes(r.meta.library),'相似资产不可用')
       const match=dedup?.items.find(x=>x.meta.id===hit)
       check(!match||match.version===r.version,'相似记录已变更，请重新查重')
-      similar.push({id:hit,name:r.meta.name,library:r.meta.library,version:r.version,canUpdate:create&&!attachment&&after.storage.mode==='managed'&&!after.entry})
+      similar.push({id:hit,name:r.meta.name,library:r.meta.library,version:r.version,canUpdate:create&&(upload||(!attachment&&after.storage.mode==='managed'&&!after.entry))})
     }
     const nonce=randomUUID()
     const view={token:nonce,op:input.op,before:row?.meta??null,after,rel,warnings,expiresAt:new Date(Date.now()+PROPOSAL_TTL_MS).toISOString(),
       ...(attachment?{sourceFile:attachment.source,sourceDigest:attachment.digest}:{}),...normalized,classificationReason,relatedAssets:similar,...(alternativeLibrary?{alternativeLibrary}:{})}
-    if(!user&&create&&after.lifecycle==='inbox'&&c.global.allowAgentDirectInbox===true){
+    if((intake&&!similar.length)||(!user&&create&&after.lifecycle==='inbox'&&c.global.allowAgentDirectInbox===true)){
       const next=structuredClone(state)
       const names=canonical([...resolveTags(next.tags,view,after.library,[]),...retained],lookup(next.tags))
       after.tags=names
       check(after.tags.length<=64,'标签超过 64 个')
       required(after,lib,undefined)
       const {revision:latest}=await readConfig(root);check(latest===revision,'规范已更新')
-      await publishWithTags(root,{rel,meta:after,version:undefined,attachment:undefined},state,next)
+      await publishWithTags(root,{rel,meta:after,version:undefined,attachment},state,next)
       const result={id:after.id,rel,indexed:false}
       receipts.set(view.token,{library:after.library,result});if(receipts.size>256)receipts.delete(receipts.keys().next().value)
       try{await refresh(c,revision);result.indexed=catalog.get(after.id)?.rel===rel}catch{indexedRevision=undefined}
       if(dedup)searches.delete(input.dedupToken)
       return {...view,committed:true,receipt:result,before:null,after:{id,name:after.name,library:after.library,lifecycle:after.lifecycle}}
     }
-    const proposal={view,revision,attachment,version:row?.version,patch,withTags,agent:!user,retained}
+    check(pending.size<100,'待确认提案过多')
+    const proposal={view,revision,attachment,version:row?.version,patch,withTags,agent:!user,retained,upload}
     pending.set(view.token,proposal)
     await persistPending()
     if(dedup)searches.delete(input.dedupToken)
+    if(upload)return {...ownerView(proposal,state),committed:false}
     if(user)return ownerView(proposal,state)
     return {...view,before:null,after:{id,name:after.name,library:after.library,lifecycle:after.lifecycle}}
   }

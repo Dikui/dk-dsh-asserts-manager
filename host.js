@@ -1,11 +1,12 @@
 import {readFileSync} from 'node:fs'
 import {isAbsolute, parse, resolve} from 'node:path'
 import {createService, validateRoot} from './service.js'
+import {isUserRequestedPlan} from './chat-intent.js'
 
 const ROUTE_PATH = '/local-assets/api/dispatch'
 const REQUEST_HEADER = 'x-local-assets-request'
 const MAX_BODY_BYTES = 2 * 1024 * 1024
-const USER_ACTIONS = new Set(['setup', 'catalog', 'tags', 'manageTags', 'search', 'read', 'plan', 'preview', 'commit', 'reject', 'configure', 'rebuild'])
+const USER_ACTIONS = new Set(['setup', 'catalog', 'tags', 'manageTags', 'search', 'read', 'plan', 'preview', 'commit', 'reject', 'configure', 'rebuild', 'intake'])
 const SKILL_NAME = 'asset-manager'
 const SKILL_FILE = new URL('./skills/asset-manager.md', import.meta.url)
 
@@ -94,6 +95,10 @@ export function apply(ctx, config = {}) {
   })
 
   async function fromOwner(action, input) {
+    if (action === 'intake') {
+      const mod = await import('./intake.js')
+      return mod.intake(ctx, dispatch, input)
+    }
     if (action !== 'setup') return dispatch(action, input, 'user')
     if (settings.root || !validAbsolute(input.root) || Object.keys(input).length !== 1) {
       throw Error('仅允许首次设置本机资产根目录')
@@ -142,7 +147,7 @@ const patchSchema = {
     custom: {description: '自定义描述性元数据（任意 JSON 值）'},
     relations: {type: 'array', description: '关联描述列表'},
     kind: {type: 'string', description: '资产类型说明'},
-    lifecycle: {type: 'string', enum: ['inbox', 'active'], description: '仅新建时可选：inbox（默认）或 active；更新等操作不可修改生命周期'},
+    lifecycle: {type: 'string', enum: ['inbox', 'active'], description: '仅新建时可选：默认 inbox；仅当用户在本轮明确要求入库且经可信运行时判定时会被置为 active（正式入库）；更新等操作不可修改生命周期'},
   },
   additionalProperties: false,
 }
@@ -204,7 +209,8 @@ function agentTools(dispatch) {
       name: 'asset_plan',
       action: 'plan',
       keys: planKeys,
-      description: '起草描述性元数据提案；library、existingTags、candidateTags、alternativeLibrary、classificationReason、relatedAssets、dedupToken 均放顶层。新建需 library 和 patch.name，其他操作需 id 和最新 version。若全局开启收集箱直写且新建 lifecycle 为 inbox，会直接落盘并返回 committed: true 与 receipt；否则请用户在对话审批条或本地资产中心确认后再用 asset_receipt 查回执。',
+      requestedCreate: true,
+      description: '起草描述性元数据提案；library、existingTags、candidateTags、alternativeLibrary、classificationReason、relatedAssets、dedupToken 均放顶层。新建需 library 和 patch.name，其他操作需 id 和最新 version。仅当用户在本轮对话中明确点名这批资料并要求入库时，可信的运行时会为新建（create）请求自动正式入库；其他情况一律只生成提案：若全局开启收集箱直写且新建 lifecycle 为 inbox，会直接落盘并返回 committed: true 与 receipt；否则请用户在对话审批条或本地资产中心确认后再用 asset_receipt 查回执。你无法自行判断或声明用户已授权，也不得引用、编造用户消息来触发自动入库。',
       parameters: {
         type: 'object',
         properties: {
@@ -238,14 +244,18 @@ function agentTools(dispatch) {
     },
   ]
 
-  return specs.map(({name, action, keys, description, parameters}) => ({
+  return specs.map(({name, action, keys, description, parameters, requestedCreate}) => ({
     name,
     description,
     parameters,
     output,
-    execute: async (input = {}) => {
+    execute: async (input = {}, exec) => {
       const args = input === undefined ? {} : input
       assertArgs(args, keys)
+      if (requestedCreate && isRecord(args) && args.op === 'create' &&
+          await isUserRequestedPlan(exec, args)) {
+        return dispatch('plan', args, 'requested')
+      }
       return dispatch(action, args, 'agent')
     },
   }))
@@ -267,7 +277,7 @@ function assertArgs(args, allowed) {
 function runtimeSkill() {
   return {
     name: SKILL_NAME,
-    description: '在用户专属的本地资产库中检索、阅读和提案资产；提交必须由用户在资产中心确认。',
+    description: '在用户专属的本地资产库中检索、阅读和提案资产；提交由用户在对话审批条或资产中心确认，仅当用户在本轮对话中明确要求把具体资料入库时，由可信运行时自动正式入库。',
     source: 'runtime',
     provider: 'dsh-local-assets',
     invocation: {modelInvocable: true, userInvocable: true},

@@ -1,6 +1,10 @@
 # 本地资产中心 · 模块契约
 
-目标见 `.scratch/asset-manager/spec.md`，操作与边界见 README。单机单写入进程，Node 24 ESM。运行时不需要外部服务器或第三方模型服务。
+操作与边界见 README。单机单写入进程，Node 24 ESM。文件自动整理依赖 DSH 配置的模型；手动收集不依赖模型。
+
+## 自动入库
+- `intake` 仅限同源 owner，接受 `{sourceFile,library?}`，逐文件调用模型整理。主机绑定内容摘要，提交时复核；读取或模型失败不写入。模型输出不能选择文件路径或授权身份。
+- 只有主机可为 `plan/create` 指定 `requested`（从会话事件核验的明确请求）或 `upload`（用户发起的文本整理）。这两种路径均要求跨库查重令牌和五要素，正常返回 `{committed:true,receipt,...}`，疑似重复返回带 token 的待确认提案。附文件的自动入库重复项可选择只更新旧描述，保留原附件。普通 Agent 提案与历史收集箱策略见下文。
 
 ## 分工
 - Host 注册 `asset-manager` 和六个 `asset_*` 工具（`asset_catalog`、`asset_tags`、`asset_search`、`asset_read`、`asset_plan`、`asset_receipt`）。用户入口是 DSH owner 的同源 POST `/local-assets/api/dispatch`，仅接收 `{action,input}`，不从客户端输入获取 actor。Web 复用 DSH 身份，允许远程浏览器，Origin 必须匹配服务协议、请求 Host 和监听端口；Desktop 代理仍限本机。资产路径始终位于 DSH 主机。返回 `{ok:true,result}` 或 `{ok:false,error:{code,message}}`。
