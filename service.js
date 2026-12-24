@@ -4,7 +4,7 @@ import {constants as fs} from 'node:fs'
 import {lstat,realpath,mkdir,open,readdir} from 'node:fs/promises'
 import {Catalog} from './catalog.js'
 import {load,publishWithTags,atomicConfig,readEntry,serializeRoot,readTags,saveTags,readPending,savePending} from './store.js'
-import {fields,builtinIds,policy,presets,upgrade} from './rules.js'
+import {fields,builtinIds,catalogLibrary,policy,presets,upgrade} from './rules.js'
 import {initialize,lookup,canonical,visible,queryTags,normalizePlan,resolveTags,stats,key,manage} from './tags.js'
 
 const PROPOSAL_TTL_MS = 24 * 60 * 60 * 1000
@@ -293,12 +293,12 @@ export function createService({root,bindings={}}={}){
     const tagVersion=digest(JSON.stringify(state))
     if(action==='catalog'){
       if(!user)return {configured:true,global,libraries:effective.map(lib=>{
-        const {id,name,required,instructions,dimensions,seeds,examples,tagPolicy,dedup}=lib
+        const {id,name,required,instructions,dimensions,seeds,examples,tagPolicy,dedup}=catalogLibrary(lib)
         return {id,name,required,instructions,dimensions,examples,dedup,
           seeds:canonical(seeds.filter(s=>map.has(key(s))),map),
           tagPolicy:{...tagPolicy,effectiveMax:policy(lib,usedTagCount).tagPolicy.effectiveMax}}
       })}
-      return {configured:true,global,libraries:c.libraries,
+      return {configured:true,global,libraries:c.libraries.map(catalogLibrary),
         recommendedInsights:presets.find(l=>l.id==='insights').instructions,
         bindingKeys:Object.keys(bindings),configVersion:revision,issues,
         tagNames:state.tags.map(t=>t.name),pending:[...pending.values()].map(p=>ownerView(p,state))}

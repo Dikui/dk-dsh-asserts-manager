@@ -203,11 +203,17 @@ function extractJson(text) {
   }
 }
 
-function buildPrompt({text, sourceFile, libraries, visibleTags, dedup}) {
+function buildPrompt({text, sourceFile, libraries, boundaries = [], visibleTags, dedup}) {
   const lines = []
   lines.push('## 可用资产库（ID、名称、说明、必填字段）')
   for (const lib of libraries) {
     lines.push(`- ${lib.id}｜${lib.name}｜候选标签上限：${lib.tagPolicy?.effectiveMax ?? 2}｜必填：${(lib.required || []).join(', ') || '无'}｜说明：${lib.instructions || ''}`)
+  }
+  const ids = new Set(libraries.map(lib => lib.id))
+  const pairs = boundaries.filter(([a, b]) => ids.has(a) && ids.has(b))
+  if (pairs.length) {
+    lines.push('', '## 全局分类边界')
+    for (const [a, b, rule] of pairs) lines.push(`- ${a} / ${b}：${rule}`)
   }
   lines.push('')
   lines.push('## 可见标准标签（只能复用这些名称或别名）')
@@ -418,7 +424,8 @@ export async function intake(ctx, dispatch, input) {
   }
   const visibleTags = Array.isArray(tags?.tags) ? tags.tags : [...(tags?.top ?? []), ...(tags?.matches ?? [])]
 
-  const prompt = buildPrompt({text, sourceFile, libraries:library ? libraries.filter(l=>l.id===library) : libraries, visibleTags, dedup: {items: []}})
+  const prompt = buildPrompt({text, sourceFile, libraries:library ? libraries.filter(l=>l.id===library) : libraries,
+    boundaries: catalog.global?.boundaries, visibleTags, dedup: {items: []}})
   const raw = await callModel(ctx, prompt)
   const json = extractJson(raw)
   const result = validateClassification(json, {libraries, library, fileName: basename(sourceFile)})

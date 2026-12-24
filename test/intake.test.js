@@ -22,6 +22,7 @@ async function fixture(t) {
 const catalog = {
   configured: true,
   issues: [],
+  global: {boundaries: [['insights', 'ideas', '通用规律 / 待做点子'], ['tools', 'market', '自用 / 商业分析']]},
   libraries: [
     {id: 'ideas', name: '灵感库', instructions: '点子', required: ['tags', 'summary']},
     {id: 'tools', name: '工具库', instructions: '工具', required: ['tags', 'summary', 'source']},
@@ -121,6 +122,8 @@ test('owner text is classified via the current model and planned with digest and
   const prompt = stream.options.messages[0].content[0].text
   assert.ok(prompt.includes('离线知识助手'))
   assert.ok(prompt.includes('ideas'))
+  assert.ok(prompt.includes('通用规律 / 待做点子'))
+  assert.ok(!prompt.includes('自用 / 商业分析'))
   assert.ok(prompt.includes('AI（别名：人工智能）'))
   // 模型只能看到文本，不包含源文件路径
   assert.ok(!stream.options.messages[0].content[0].text.includes(file))
@@ -170,9 +173,10 @@ test('a library override is forwarded and validated', async t => {
   const {base} = await fixture(t)
   const file = join(base, 'idea.txt')
   await writeFile(file, '灵感记录', 'utf8')
-  const {ctx} = makeCtx(JSON.stringify({...modelJson, library: 'ideas'}))
+  const {ctx, calls: modelCalls} = makeCtx(JSON.stringify({...modelJson, library: 'ideas'}))
   const {dispatch, calls} = makeDispatch()
   await intake(ctx, dispatch, {sourceFile: file, library: 'insights'})
+  assert.ok(!modelCalls[1].options.messages[0].content[0].text.includes('通用规律 / 待做点子'))
   const plan = calls.find(c => c.action === 'plan')
   assert.equal(plan.input.library, 'insights')
   assert.equal(plan.input.patch.library, 'insights')

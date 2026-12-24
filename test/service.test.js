@@ -100,6 +100,32 @@ test('catalog exposes business rules without permission levels and seeds new bui
   }
   assert.equal((await u('catalog')).configVersion,catalog.configVersion)
 })
+test('builtin descriptions do not name other libraries',async t=>{
+  const {catalog}=await setup(t)
+  for(const lib of catalog.libraries){
+    assert.ok(lib.instructions.trim(),lib.id)
+    for(const other of catalog.libraries){
+      if(other.id===lib.id)continue
+      assert.ok(!lib.instructions.includes(other.name)&&!lib.instructions.includes(other.id),`${lib.id} mentions ${other.id}`)
+    }
+  }
+})
+test('catalog presents exact old defaults as current copy without rewriting customized guidance or configuration',async t=>{
+  const {root,catalog,u,d}=await setup(t)
+  const file=join(root,'.system','catalog.json')
+  const config=JSON.parse(await readFile(file,'utf8'))
+  const old='收录打算拿来自己用、可直接安装、运行或调用的软件、插件、CLI、可执行脚本与在线服务。用于竞品拆解或商业模式研究的产品归市场库（market）；纯文本提示词、模板与视觉文案素材归素材库（materials）。'
+  const tools=c=>c.libraries.find(lib=>lib.id==='tools')
+  for(const instructions of [old,old+'只限团队自用。']){
+    tools(config).instructions=instructions
+    const saved=JSON.stringify(config)
+    await writeFile(file,saved)
+    const expected=instructions===old?tools(catalog).instructions:instructions
+    assert.equal(tools(await u('catalog')).instructions,expected)
+    assert.equal(tools(await d('catalog')).instructions,expected)
+    assert.equal(await readFile(file,'utf8'),saved)
+  }
+})
 test('legacy rules drop permission fields, keep empty required arrays and fill missing wording once',async t=>{
   const {root,u,d,catalog}=await setup(t)
   const file=join(root,'.system','catalog.json'), names=Object.fromEntries(catalog.libraries.map(l=>[l.id,l.name]))
