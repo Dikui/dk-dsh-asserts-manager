@@ -1223,6 +1223,23 @@
     return out
   }
 
+  function filterProposalsForSession(pending, info) {
+    var list = Array.isArray(pending) ? pending : []
+    var opts = info || {}
+    var sid = trimStr(opts.sessionId)
+    var pid = trimStr(opts.parentSessionId)
+    if (!sid || opts.isBlank === true) return []
+    return list.filter(function (p) {
+      if (!p) return false
+      var psid = trimStr(p.sessionId)
+      var ppid = trimStr(p.parentSessionId)
+      if (!psid && !ppid) return false
+      if (psid === sid || (ppid && ppid === sid)) return true
+      if (pid && (psid === pid || (ppid && ppid === pid))) return true
+      return false
+    })
+  }
+
   var helpers = {
     NS: NS,
     LOCALE_NS: LOCALE_NS,
@@ -1254,7 +1271,8 @@
     buildIntakeInput: buildIntakeInput,
     classifyIntakeResult: classifyIntakeResult,
     runIntakeQueue: runIntakeQueue,
-    summarizeIntake: summarizeIntake
+    summarizeIntake: summarizeIntake,
+    filterProposalsForSession: filterProposalsForSession
   }
 
   var ICON_PATHS = {
@@ -1297,7 +1315,7 @@
   var LIFECYCLE_TONES = { inbox: 'amber', active: 'green', archived: 'neutral' }
   var OP_ICONS = { create: 'plus', update: 'edit', archive: 'archive', restore: 'inbox', promote: 'arrowUp' }
   var OP_TONES = { create: 'green', update: 'blue', archive: 'neutral', restore: 'amber', promote: 'violet' }
-  function applyPlugin(React, ctx) {
+  function applyPlugin(React, ctx, ReactDOM) {
     var h = React.createElement
     var useState = React.useState
     var useEffect = React.useEffect
@@ -1513,7 +1531,7 @@
           try { bodyRef.current.scrollTop = 0 } catch (_) {}
         }
       }, [props.alert])
-      return h('div', { className: 'la-overlay', onMouseDown: function (e) { if (e.target === e.currentTarget && !latest.current.busy && props.onClose) props.onClose() } },
+      var overlay = h('div', { className: 'la-overlay', onMouseDown: function (e) { if (e.target === e.currentTarget && !latest.current.busy && props.onClose) props.onClose() } },
         h('div', { className: 'la-modal la-modal-' + (props.size || 'md'), ref: panelRef, role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId, tabIndex: -1 },
           h('div', { className: 'la-modal-head' },
             h('div', { className: 'la-modal-heading' },
@@ -1522,6 +1540,9 @@
             props.onClose ? h('button', { type: 'button', className: 'la-icon-btn', onClick: props.onClose, disabled: !!props.busy, 'aria-label': props.closeLabel || t('common.dismiss'), title: props.closeLabel || t('common.dismiss') }, h(Icon, { name: 'close', size: 18 })) : null),
           h('div', { className: 'la-modal-body', id: panelId, ref: bodyRef }, props.children),
           props.footer ? h('div', { className: 'la-modal-foot' }, props.footer) : null))
+      return (ReactDOM && typeof ReactDOM.createPortal === 'function' && typeof document !== 'undefined' && document.body && document.body.nodeType === 1)
+        ? ReactDOM.createPortal(overlay, document.body)
+        : overlay
     }
 
     function ToastRegion(props) {
@@ -2974,53 +2995,217 @@
         h(ToastRegion, { toast: toast, onDismiss: function () { setToast(null) } }))
     }
 
-    function ProposalDock() {
+    var dockState = { catalog: null, dialogToken: null, hostId: null }
+    var dockSubs = new Set()
+    var dockSeq = 0
+    var dockTimer = null
+    var dockBusFn = null
+    var dockFocusFn = null
+    var dockMountedIds = []
+    var dockInstanceSeq = 0
+    var dockDisposed = false
+    var reqCacheKey = null
+    var reqCacheItems = []
+
+    function emitDock() {
+      dockSubs.forEach(function (fn) { try { fn() } catch (_) {} })
+    }
+    function setDockState(patch) {
+      dockState = Object.assign({}, dockState, patch)
+      emitDock()
+    }
+    async function dockRefresh() {
+      if (dockDisposed) return
+      var seq = ++dockSeq
+      try {
+        var res = await dispatch('catalog', {})
+        if (dockDisposed || seq !== dockSeq) return
+        if (dockState.catalog !== null) {
+          try {
+            if (JSON.stringify(dockState.catalog) === JSON.stringify(res)) return
+          } catch (_) {}
+        }
+        setDockState({ catalog: res })
+      } catch (_) { /* silent background poll */ }
+    }
+    async function dockCommit(token, review) {
+      var input = review && Object.keys(review).length ? { token: token, review: review } : { token: token }
+      var res = await dispatch('commit', input)
+      notifyCatalogChanged()
+      await dockRefresh()
+      return res
+    }
+    async function dockReject(token) {
+      var res = await dispatch('reject', { token: token })
+      notifyCatalogChanged()
+      await dockRefresh()
+      return res
+    }
+    function dockOpenDetails(token) {
+      var clean = trimStr(token)
+      if (!clean || dockState.hostId === null) return false
+      setDockState({ dialogToken: clean })
+      if (!dockState.catalog) dockRefresh()
+      return true
+    }
+    function dockCloseDetails() {
+      if (!dockState.dialogToken) return
+      setDockState({ dialogToken: null })
+    }
+    function stopDockWatch() {
+      var hasWin = typeof window !== 'undefined' && typeof window.removeEventListener === 'function'
+      var hasDoc = typeof document !== 'undefined' && typeof document.removeEventListener === 'function'
+      if (dockBusFn) { refreshListeners.delete(dockBusFn); dockBusFn = null }
+      if (dockFocusFn) {
+        if (hasWin) window.removeEventListener('focus', dockFocusFn)
+        if (hasDoc) document.removeEventListener('visibilitychange', dockFocusFn)
+        dockFocusFn = null
+      }
+      if (dockTimer && typeof clearInterval === 'function') { clearInterval(dockTimer); dockTimer = null }
+    }
+    function startDockWatch() {
+      if (dockBusFn || dockDisposed) return
+      dockBusFn = function () { if (!dockDisposed) dockRefresh() }
+      refreshListeners.add(dockBusFn)
+      dockFocusFn = function () {
+        if (!dockDisposed && (typeof document === 'undefined' || !document.hidden)) dockRefresh()
+      }
+      var hasWin = typeof window !== 'undefined' && typeof window.addEventListener === 'function'
+      var hasDoc = typeof document !== 'undefined' && typeof document.addEventListener === 'function'
+      if (hasWin) window.addEventListener('focus', dockFocusFn)
+      if (hasDoc) document.addEventListener('visibilitychange', dockFocusFn)
+      dockTimer = typeof setInterval === 'function' ? setInterval(function () {
+        if (!dockDisposed && (typeof document === 'undefined' || !document.hidden)) dockRefresh()
+      }, 10000) : null
+      if (dockTimer && typeof dockTimer.unref === 'function') dockTimer.unref()
+      dockRefresh()
+    }
+    function subscribeDock(fn) {
+      dockSubs.add(fn)
+      if (dockSubs.size === 1) startDockWatch()
+      return function () {
+        dockSubs.delete(fn)
+        if (dockSubs.size === 0) stopDockWatch()
+      }
+    }
+    function getDockSnapshot() { return dockState }
+    function claimDialogHost(id) {
+      if (dockMountedIds.indexOf(id) < 0) dockMountedIds.push(id)
+      if (dockState.hostId === null) setDockState({ hostId: id })
+    }
+    function releaseDialogHost(id) {
+      var idx = dockMountedIds.indexOf(id)
+      if (idx >= 0) dockMountedIds.splice(idx, 1)
+      if (dockState.hostId === id) {
+        setDockState({ hostId: dockMountedIds.length ? dockMountedIds[0] : null })
+      }
+    }
+    function buildGenericRequestItems() {
+      var cat = dockState.catalog
+      var loc = localeStore.getSnapshot()
+      var locTag = loc && loc.locale ? String(loc.locale) : ''
+      if (reqCacheKey && reqCacheKey.catalog === cat && reqCacheKey.locale === locTag) {
+        return reqCacheItems
+      }
+      reqCacheKey = { catalog: cat, locale: locTag }
+      var pending = cat && cat.configured && Array.isArray(cat.pending) ? cat.pending : []
+      if (!pending.length) {
+        reqCacheItems = []
+        return reqCacheItems
+      }
+      reqCacheItems = pending.map(function (p) {
+        if (!p || !p.token) return null
+        var libId = (p.after && p.after.library) || (p.before && p.before.library) || ''
+        var lib = libId ? libraryName(cat, libId) : ''
+        var tags = p.after && Array.isArray(p.after.tags) ? p.after.tags : []
+        var lifecycle = p.after && trimStr(p.after.lifecycle)
+        var summary = p.after && trimStr(p.after.summary)
+        var warnings = Array.isArray(p.warnings) ? p.warnings.filter(Boolean) : []
+        var expired = isProposalExpired(p)
+        var rows = [{ label: t('proposal.op'), value: t('op.' + p.op) }]
+        if (tags.length) rows.push({ label: t('field.tags'), value: tags.slice(0, 6).join(' · ') })
+        if (lifecycle) rows.push({ label: t('field.lifecycle'), value: lifecycle })
+        var extraRows = summary ? [{ label: t('field.summary'), value: summary }] : []
+        var noteParts = []
+        if (expired) noteParts.push(t('proposal.expiredHint'))
+        if (warnings.length) noteParts.push(warnings[0])
+        return {
+          id: p.token,
+          sessionId: trimStr(p.sessionId),
+          parentSessionId: trimStr(p.parentSessionId),
+          expired: expired,
+          title: t('app.title') + ' · ' + t('op.' + p.op),
+          detail: proposalDisplayName(p),
+          badge: lib,
+          rows: rows,
+          extraRows: extraRows,
+          note: noteParts.join(' '),
+          formatWaitLabel: function (n) { return t('dock.title', { n: n }) },
+          actions: [
+            { key: 'reject', label: t('dock.reject'), variant: 'secondary', onAction: function () { return dockReject(p.token) } },
+            { key: 'details', label: t('dock.detail'), variant: 'secondary', readOnlySafe: true, isDetails: true, onAction: function () { return dockOpenDetails(p.token) } },
+            { key: 'confirm', label: t('dock.confirm'), variant: 'primary', disabled: expired, onAction: function () { return dockCommit(p.token) } }
+          ]
+        }
+      }).filter(Boolean)
+      return reqCacheItems
+    }
+
+    function ProposalDock(props) {
       React.useSyncExternalStore(localeStore.subscribe, localeStore.getSnapshot)
-      var [catalog, setCatalog] = useState(null)
+      var snap = React.useSyncExternalStore(subscribeDock, getDockSnapshot)
       var [busy, setBusy] = useState(null)
       var [note, setNote] = useState(null)
-      var [openProposal, setOpenProposal] = useState(null)
+      var [, setSurfaceTick] = useState(0)
       var aliveRef = useRef(true)
-      var seqRef = useRef(0)
+      var idRef = useRef(0)
+      if (!idRef.current) idRef.current = ++dockInstanceSeq
+      var pProps = props || {}
+      var activeSessionId = trimStr(pProps.sessionId)
+      var isBlank = typeof pProps.useSession === 'function'
+        ? Boolean(pProps.useSession(function (s) { return Boolean(s && s.blank) }))
+        : false
+      var parentSessionId = typeof pProps.useSession === 'function'
+        ? trimStr(pProps.useSession(function (s) { return s && s.subagent && s.subagent.address && s.subagent.address.parentSessionId }))
+        : ''
 
-      async function refresh() {
-        var seq = ++seqRef.current
-        try {
-          var res = await dispatch('catalog', {})
-          if (!aliveRef.current || seq !== seqRef.current) return
-          setCatalog(res)
-        } catch (_) { /* silent background poll */ }
-      }
+      useEffect(function () {
+        setNote(null)
+      }, [activeSessionId, isBlank])
 
       useEffect(function () {
         aliveRef.current = true
-        refresh()
-        var onBus = function () { if (aliveRef.current) refresh() }
-        refreshListeners.add(onBus)
-        var onFocus = function () {
-          if (aliveRef.current && (typeof document === 'undefined' || !document.hidden)) refresh()
-        }
+        var myId = idRef.current
+        claimDialogHost(myId)
+        // Pin ref-counted polling even in test renderers whose useSyncExternalStore omits subscribe.
+        var offDock = subscribeDock(function () {})
+        var onSurface = function () { if (aliveRef.current) setSurfaceTick(function (v) { return v + 1 }) }
         var hasWin = typeof window !== 'undefined' && typeof window.addEventListener === 'function'
-        var hasDoc = typeof document !== 'undefined' && typeof document.addEventListener === 'function'
-        if (hasWin) window.addEventListener('focus', onFocus)
-        if (hasDoc) document.addEventListener('visibilitychange', onFocus)
-        var timer = typeof setInterval === 'function' ? setInterval(function () {
-          if (aliveRef.current && (typeof document === 'undefined' || !document.hidden)) refresh()
-        }, 10000) : null
-        if (timer && typeof timer.unref === 'function') timer.unref()
+        if (hasWin) window.addEventListener('dsh-bot:surface', onSurface)
         return function () {
           aliveRef.current = false
-          seqRef.current++
-          refreshListeners.delete(onBus)
-          if (hasWin && typeof window.removeEventListener === 'function') window.removeEventListener('focus', onFocus)
-          if (hasDoc && typeof document.removeEventListener === 'function') document.removeEventListener('visibilitychange', onFocus)
-          if (timer && typeof clearInterval === 'function') clearInterval(timer)
+          offDock()
+          releaseDialogHost(myId)
+          if (hasWin && typeof window.removeEventListener === 'function') window.removeEventListener('dsh-bot:surface', onSurface)
         }
       }, [])
 
-      var pending = catalog && catalog.configured && Array.isArray(catalog.pending) ? catalog.pending : []
-      if (!pending.length && !openProposal && !note) return null
-      var p = pending[0] || null
+      var catalog = snap.catalog
+      var allPending = catalog && catalog.configured && Array.isArray(catalog.pending) ? catalog.pending : []
+      var matched = filterProposalsForSession(allPending, {
+        sessionId: activeSessionId,
+        parentSessionId: parentSessionId,
+        isBlank: isBlank
+      })
+      var openProposal = snap.dialogToken && snap.hostId === idRef.current
+        ? (allPending.find(function (item) { return item && item.token === snap.dialogToken }) || null)
+        : null
+      var suppressedByBot = typeof window !== 'undefined' && window.dshBot && typeof window.dshBot.ownsSessionRequests === 'function'
+        ? window.dshBot.ownsSessionRequests(activeSessionId) === true
+        : false
+      var showDock = !suppressedByBot && Boolean(activeSessionId) && !isBlank && (matched.length > 0 || note !== null)
+      if (!showDock && !openProposal) return null
+      var p = !suppressedByBot ? (matched[0] || null) : null
       var lib = p && p.after && p.after.library ? libraryName(catalog, p.after.library) : (p && p.before && p.before.library ? libraryName(catalog, p.before.library) : '')
       var tags = p && p.after && Array.isArray(p.after.tags) ? p.after.tags : []
 
@@ -3028,12 +3213,10 @@
         if (!p || busy) return
         setBusy(kind); setNote(null)
         try {
-          if (kind === 'commit') await dispatch('commit', { token: p.token })
-          else await dispatch('reject', { token: p.token })
+          if (kind === 'commit') await dockCommit(p.token)
+          else await dockReject(p.token)
           if (!aliveRef.current) return
           setNote({ tone: 'ok', text: t(kind === 'commit' ? 'dock.committed' : 'dock.rejected', { name: proposalDisplayName(p) }) })
-          notifyCatalogChanged()
-          await refresh()
         } catch (err) {
           if (!aliveRef.current) return
           setNote({ tone: 'err', text: t('dock.error', { message: formatError(err) }) })
@@ -3043,12 +3226,12 @@
       }
 
       return h(React.Fragment, null,
-        p ? h('div', { className: 'la-dock', role: 'region', 'aria-label': t('dock.title', { n: pending.length }) },
+        p ? h('div', { className: 'la-dock', role: 'region', 'aria-label': t('dock.title', { n: matched.length }) },
           h('div', { className: 'la-dock-head' },
-            h(Badge, { tone: 'amber', small: true }, t('dock.title', { n: pending.length })),
-            pending.length > 1 ? h('span', { className: 'la-dock-more' }, t('dock.more', { n: pending.length - 1 })) : null,
+            h(Badge, { tone: 'amber', small: true }, t('dock.title', { n: matched.length })),
+            matched.length > 1 ? h('span', { className: 'la-dock-more' }, t('dock.more', { n: matched.length - 1 })) : null,
             h('span', { className: 'la-flex-spacer' }),
-            h('button', { type: 'button', className: 'la-dock-link', onClick: refresh, disabled: !!busy }, t('dock.refresh'))),
+            h('button', { type: 'button', className: 'la-dock-link', onClick: dockRefresh, disabled: !!busy }, t('dock.refresh'))),
           h('div', { className: 'la-dock-body' },
             h(Badge, { tone: OP_TONES[p.op] || 'neutral', small: true }, t('op.' + p.op)),
             lib ? h('span', { className: 'la-dock-lib' }, lib) : null,
@@ -3056,26 +3239,26 @@
             tags.length ? h('span', { className: 'la-dock-tags' }, tags.slice(0, 4).join(' · ')) : null),
           h('div', { className: 'la-dock-actions' },
             h(Button, { size: 'sm', variant: 'primary', icon: 'check', busy: busy === 'commit', disabled: !!busy || isProposalExpired(p), onClick: function () { act('commit') } }, t('dock.confirm')),
-            h(Button, { size: 'sm', variant: 'secondary', disabled: !!busy, onClick: function () { setOpenProposal(p) } }, t('dock.detail')),
+            h(Button, { size: 'sm', variant: 'secondary', disabled: !!busy, onClick: function () { dockOpenDetails(p.token) } }, t('dock.detail')),
             h(Button, { size: 'sm', variant: 'ghost-danger', disabled: !!busy, onClick: function () { act('reject') } }, t('dock.reject'))),
           note ? h('p', { className: 'la-dock-note ' + (note.tone === 'err' ? 'la-dock-note-err' : 'la-dock-note-ok'), role: 'status' }, note.text) : null)
-          : (note ? h('div', { className: 'la-dock la-dock-compact', role: 'status' }, h('span', { className: note.tone === 'err' ? 'la-dock-note-err' : 'la-dock-note-ok' }, note.text)) : null),
+          : (!suppressedByBot && note ? h('div', { className: 'la-dock la-dock-compact', role: 'status' }, h('span', { className: note.tone === 'err' ? 'la-dock-note-err' : 'la-dock-note-ok' }, note.text)) : null),
         openProposal ? h(ProposalDialog, {
           key: openProposal.token,
           catalog: catalog,
           proposal: openProposal,
-          onClose: function () { setOpenProposal(null); refresh() },
+          onClose: function () { dockCloseDetails(); dockRefresh() },
           onCommitted: function (_res, prop) {
-            setOpenProposal(null)
-            setNote({ tone: 'ok', text: t('dock.committed', { name: proposalDisplayName(prop) }) })
+            dockCloseDetails()
             notifyCatalogChanged()
-            refresh()
+            dockRefresh()
+            if (aliveRef.current && !suppressedByBot) setNote({ tone: 'ok', text: t('dock.committed', { name: proposalDisplayName(prop) }) })
           },
           onRejected: function (prop) {
-            setOpenProposal(null)
-            setNote({ tone: 'ok', text: t('dock.rejected', { name: proposalDisplayName(prop) }) })
+            dockCloseDetails()
             notifyCatalogChanged()
-            refresh()
+            dockRefresh()
+            if (aliveRef.current && !suppressedByBot) setNote({ tone: 'ok', text: t('dock.rejected', { name: proposalDisplayName(prop) }) })
           }
         }) : null)
     }
@@ -3110,13 +3293,67 @@
         return h(Icon, { name: 'box', size: props.size })
       })
     })
+    ctx.effect(function () {
+      var activeHub = null
+      var unregister = null
+      var offLocale = null
+      var source = {
+        id: NS,
+        getItems: buildGenericRequestItems,
+        subscribe: function (listener) {
+          var offDock = subscribeDock(listener)
+          var offLoc = localeStore.subscribe(listener)
+          return function () { offDock(); offLoc() }
+        }
+      }
+      function attach(hub) {
+        if (dockDisposed || !hub || typeof hub.registerRequestSource !== 'function') return
+        if (activeHub === hub) return
+        if (typeof unregister === 'function') { try { unregister() } catch (_) {} unregister = null }
+        activeHub = hub
+        try {
+          var res = hub.registerRequestSource(source)
+          if (typeof res === 'function') unregister = res
+        } catch (_) { activeHub = null }
+      }
+      function onSurface() {
+        if (dockDisposed) return
+        var hub = typeof window !== 'undefined' ? window.dshBot : null
+        if (hub && typeof hub.registerRequestSource === 'function') attach(hub)
+        else if (activeHub && hub !== activeHub) {
+          if (typeof unregister === 'function') { try { unregister() } catch (_) {} unregister = null }
+          activeHub = null
+        }
+      }
+      if (typeof window !== 'undefined') {
+        if (window.dshBot && typeof window.dshBot.registerRequestSource === 'function') {
+          attach(window.dshBot)
+        } else {
+          window.dshBotQueue = window.dshBotQueue || []
+          window.dshBotQueue.push(attach)
+        }
+        if (typeof window.addEventListener === 'function') window.addEventListener('dsh-bot:surface', onSurface)
+      }
+      offLocale = localeStore.subscribe(function () { reqCacheKey = null })
+      return function () {
+        dockDisposed = true
+        dockSeq++
+        stopDockWatch()
+        if (offLocale) offLocale()
+        if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+          window.removeEventListener('dsh-bot:surface', onSurface)
+        }
+        if (typeof unregister === 'function') { try { unregister() } catch (_) {} unregister = null }
+        activeHub = null
+      }
+    }, 'dsh-local-assets: request-source')
     ctx.slots.inject('conversation.input.dock', function () {
       return ctx.slots.register({
         name: 'conversation.input.dock',
         id: NS + '-proposals-dock',
         order: 48
-      }, function ProposalsDock() {
-        return h(ProposalDock)
+      }, function ProposalsDock(props) {
+        return h(ProposalDock, props)
       })
     })
     return {}
@@ -3607,8 +3844,8 @@
   .la-root *,.la-root *::before,.la-root *::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important;scroll-behavior:auto !important}
 }
 `
-  function createPlugin(React) {
-    var plugin = { name: NS, apply: function (ctx) { return applyPlugin(React, ctx) } }
+  function createPlugin(React, ReactDOM) {
+    var plugin = { name: NS, apply: function (ctx) { return applyPlugin(React, ctx, ReactDOM) } }
     plugin.inject = ['slots', 'locale']
     plugin.__testing = helpers
     return plugin
@@ -3618,7 +3855,9 @@
     window.__ModuleLoader__.load({
       id: NS,
       factory: function (require) {
-        return createPlugin(require('react'))
+        var ReactDOM = null
+        try { ReactDOM = require('react-dom') } catch (_) {}
+        return createPlugin(require('react'), ReactDOM)
       }
     })
   }

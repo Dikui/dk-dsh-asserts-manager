@@ -607,3 +607,26 @@ test('bridge handles malformed JSON, envelope, methods, media types and oversize
   assert.match(stale.body.error.message, /刷新/)
   assert.equal(initial.status, 200)
 })
+
+test('asset_plan captures trusted exec sessionId and parentSessionId and rejects model-supplied sessionId', async t => {
+  const {state} = await fixture(t)
+  await post(state, {action: 'catalog', input: {}})
+  const planTool = state.tools.get('asset_plan')
+  const searchTool = state.tools.get('asset_search')
+  const {dedupToken} = await searchTool.execute({groups: ['测试', '归属']})
+  await assert.rejects(
+    planTool.execute({op: 'create', library: 'ideas', patch: {name: '伪造归属'}, dedupToken, sessionId: 'spoof'}, {agent: {id: 'real-ses'}}),
+    /不支持参数/,
+  )
+  const created = await planTool.execute(
+    {op: 'create', library: 'ideas', patch: {name: '归属测试资产'}, dedupToken},
+    {agent: {id: 'agent-fallback', session: {id: 'ses-child-1', header: {id: 'ses-hdr-1', parentSession: 'ses-root-1'}}}},
+  )
+  assert.equal(created.sessionId, undefined)
+  assert.equal(created.parentSessionId, undefined)
+  const cat = (await post(state, {action: 'catalog', input: {}})).body.result
+  const matched = cat.pending.find(p => p.token === created.token)
+  assert.ok(matched)
+  assert.equal(matched.sessionId, 'ses-hdr-1')
+  assert.equal(matched.parentSessionId, 'ses-root-1')
+})

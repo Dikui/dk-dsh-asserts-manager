@@ -387,9 +387,12 @@ test('agent plan requires a separate user commit, resubmission returns receipt, 
   await assert.rejects(d('configure',{}),/仅用户可操作/)
   await assert.rejects(d('plan',{op:'create',patch:idea,sourceFile:'/tmp/not-real'}),/文件导入仅限用户新建/)
 })
-test('pending proposals persist across restarts with 24h TTL and direct inbox commits immediately',async t=>{
+test('pending proposals persist across restarts with 24h TTL and execMeta sessionId stays owner-only',async t=>{
   const {root,u,d,catalog}=await setup(t)
-  const p=await propose(d)
+  const {dedupToken}=await d('search',{groups:['演示','工具'],tags:idea.tags})
+  const p=await d('plan',{op:'create',patch:idea,dedupToken},'agent',{sessionId:'ses-exec-1',parentSessionId:'ses-parent-1'})
+  assert.equal(p.sessionId,undefined,'agent tool output must not change shape')
+  assert.equal(p.parentSessionId,undefined)
   const ttlMs=Date.parse(p.expiresAt)-Date.now()
   assert.ok(ttlMs>23*60*60*1000 && ttlMs<=24*60*60*1000+5000)
   const restarted=createService({root})
@@ -397,6 +400,8 @@ test('pending proposals persist across restarts with 24h TTL and direct inbox co
   const pending=(await restarted('catalog',{},'user')).pending
   assert.equal(pending.length,1)
   assert.equal(pending[0].token,p.token)
+  assert.equal(pending[0].sessionId,'ses-exec-1')
+  assert.equal(pending[0].parentSessionId,'ses-parent-1')
   await restarted('reject',{token:p.token},'user')
   assert.equal((await restarted('catalog',{},'user')).pending.length,0)
 

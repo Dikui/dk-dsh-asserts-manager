@@ -159,6 +159,8 @@ function ownerView(p,state){
     return false
   })
   view.after.tags=canonical(view.after.tags,map)
+  if(typeof p.sessionId==='string'&&p.sessionId.trim())view.sessionId=p.sessionId.trim()
+  if(typeof p.parentSessionId==='string'&&p.parentSessionId.trim())view.parentSessionId=p.parentSessionId.trim()
   return view
 }
 
@@ -174,7 +176,7 @@ export function createService({root,bindings={}}={}){
     const result=await catalog.rebuild(c.libraries.map(l=>l.id),bindings)
     issues=result.issues; indexedRevision=revision;return result
   }
-  async function run(action,input,actor){
+  async function run(action,input,actor,execMeta){
     const user=actor==='user'
     // Only the host chooses an intake actor. Never derive authority from plan fields.
     const upload=actor==='upload', intake=upload||actor==='requested'
@@ -487,7 +489,9 @@ export function createService({root,bindings={}}={}){
       return {...view,committed:true,receipt:result,before:null,after:{id,name:after.name,library:after.library,lifecycle:after.lifecycle}}
     }
     check(pending.size<100,'待确认提案过多')
-    const proposal={view,revision,attachment,version:row?.version,patch,withTags,agent:!user,retained,upload}
+    const sessionId=!user&&typeof execMeta?.sessionId==='string'&&execMeta.sessionId.trim()?execMeta.sessionId.trim():undefined
+    const parentSessionId=!user&&typeof execMeta?.parentSessionId==='string'&&execMeta.parentSessionId.trim()?execMeta.parentSessionId.trim():undefined
+    const proposal={view,revision,attachment,version:row?.version,patch,withTags,agent:!user,retained,upload,...(sessionId?{sessionId}:{}),...(parentSessionId?{parentSessionId}:{})}
     pending.set(view.token,proposal)
     await persistPending()
     if(dedup)searches.delete(input.dedupToken)
@@ -495,9 +499,10 @@ export function createService({root,bindings={}}={}){
     if(user)return ownerView(proposal,state)
     return {...view,before:null,after:{id,name:after.name,library:after.library,lifecycle:after.lifecycle}}
   }
-  function dispatch(action,input={},actor='agent'){
+  function dispatch(action,input={},actor='agent',execMeta){
     const args=structuredClone(input)
-    const task=queue.then(()=>serializeRoot(root,()=>run(action,args,actor))).then(v=>structuredClone(v))
+    const meta=execMeta&&typeof execMeta==='object'?{sessionId:execMeta.sessionId,parentSessionId:execMeta.parentSessionId}:undefined
+    const task=queue.then(()=>serializeRoot(root,()=>run(action,args,actor,meta))).then(v=>structuredClone(v))
     queue=task.catch(()=>{});return task
   }
   dispatch.close=()=>queue.then(()=>{catalog?.close();catalog=undefined;indexedRevision=undefined;pending.clear();receipts.clear();searches.clear()})

@@ -10,6 +10,24 @@ const USER_ACTIONS = new Set(['setup', 'catalog', 'tags', 'manageTags', 'search'
 const SKILL_NAME = 'asset-manager'
 const SKILL_FILE = new URL('./skills/asset-manager.md', import.meta.url)
 
+function nonEmptyString(value) {
+  return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
+}
+
+function extractExecSessionMeta(exec) {
+  const session = exec?.agent?.session
+  const sessionId = nonEmptyString(session?.header?.id)
+    ?? nonEmptyString(session?.id)
+    ?? nonEmptyString(exec?.agent?.id)
+    ?? nonEmptyString(exec?.sessionId)
+  const parentSessionId = nonEmptyString(session?.header?.parentSession)
+  if (!sessionId && !parentSessionId) return undefined
+  return {
+    ...(sessionId ? {sessionId} : {}),
+    ...(parentSessionId ? {parentSessionId} : {}),
+  }
+}
+
 function isRecord(value) {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
@@ -252,11 +270,12 @@ function agentTools(dispatch) {
     execute: async (input = {}, exec) => {
       const args = input === undefined ? {} : input
       assertArgs(args, keys)
+      const execMeta = action === 'plan' ? extractExecSessionMeta(exec) : undefined
       if (requestedCreate && isRecord(args) && args.op === 'create' &&
           await isUserRequestedPlan(exec, args)) {
-        return dispatch('plan', args, 'requested')
+        return dispatch('plan', args, 'requested', execMeta)
       }
-      return dispatch(action, args, 'agent')
+      return dispatch(action, args, 'agent', execMeta)
     },
   }))
 }

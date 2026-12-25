@@ -349,8 +349,8 @@ test('registration: locale namespaces and style effect are valid', () => {
   assert.equal(registrations.length, 1)
   assert.equal(registrations[0].ns, 'dsh-local-assets')
   assert.ok(registrations[0].dicts.zh && registrations[0].dicts.en)
-  assert.equal(effects.length, 2)
-  assert.deepEqual(effects.map((e) => e.label), ['dsh-local-assets: locale', 'dsh-local-assets: styles'])
+  assert.equal(effects.length, 3)
+  assert.deepEqual(effects.map((e) => e.label), ['dsh-local-assets: locale', 'dsh-local-assets: styles', 'dsh-local-assets: request-source'])
   assert.equal(typeof effects[1].dispose, 'function')
   assert.equal(document.head.children.length, 1)
   const style = document.head.children[0]
@@ -1118,11 +1118,18 @@ test('detail: an experience draft without evidence lets the user attach a log ZI
   } finally { mock.restore() }
 })
 
-test('dock: conversation.input.dock registers, hides when empty, and confirms or discards pending proposals', async () => {
+test('dock: conversation.input.dock registers, filters by sessionId/blank/botMode, and confirms pending proposals', async () => {
   const host = makeHost()
   const dockEntry = host.sections.find(({ meta }) => meta.name === 'conversation.input.dock')
   assert.ok(dockEntry, 'dock slot registered')
   assert.equal(dockEntry.meta.id, 'dsh-local-assets-proposals-dock')
+  const { filterProposalsForSession } = host.helpers
+  assert.equal(filterProposalsForSession([{ token: 'a', sessionId: 's1' }], { sessionId: '', isBlank: false }).length, 0)
+  assert.equal(filterProposalsForSession([{ token: 'a', sessionId: 's1' }], { sessionId: 's1', isBlank: true }).length, 0)
+  assert.equal(filterProposalsForSession([{ token: 'a' }], { sessionId: 's1', isBlank: false }).length, 0)
+  assert.equal(filterProposalsForSession([{ token: 'a', sessionId: 's2', parentSessionId: 's1' }], { sessionId: 's1', isBlank: false }).length, 1)
+  assert.equal(filterProposalsForSession([{ token: 'a', sessionId: 's1' }], { sessionId: 's2', parentSessionId: 's1', isBlank: false }).length, 1)
+  assert.equal(filterProposalsForSession([{ token: 'a', parentSessionId: 's1' }], { sessionId: 's1', isBlank: false }).length, 1)
   let pending = []
   const committed = []
   const mock = installFetch((body) => {
@@ -1132,17 +1139,27 @@ test('dock: conversation.input.dock registers, hides when empty, and confirms or
   })
   try {
     const rt = host.runtime
-    rt.render(host.React.createElement(dockEntry.Component))
+    rt.render(host.React.createElement(dockEntry.Component, { sessionId: 'ses-1' }))
     await settle(rt)
     assert.equal(rt.node, null, 'dock hides when no pending proposals')
 
     pending = [{
-      token: 'dock-1', op: 'create', before: null,
+      token: 'dock-1', op: 'create', before: null, sessionId: 'ses-1',
       after: { id: 'a1', name: '快捷灵感', library: 'ideas', tags: ['想法'], lifecycle: 'inbox' },
       rel: 'ideas/a1', warnings: [], expiresAt: new Date(Date.now() + 3600000).toISOString(),
     }]
     rt.dispose()
-    rt.render(host.React.createElement(dockEntry.Component))
+    rt.render(host.React.createElement(dockEntry.Component, { sessionId: 'ses-other' }))
+    await settle(rt)
+    assert.equal(rt.node, null, 'dock hides for unrelated session')
+
+    rt.dispose()
+    rt.render(host.React.createElement(dockEntry.Component, { sessionId: 'ses-1', useSession: sel => sel({ blank: true }) }))
+    await settle(rt)
+    assert.equal(rt.node, null, 'dock hides on blank home session')
+
+    rt.dispose()
+    rt.render(host.React.createElement(dockEntry.Component, { sessionId: 'ses-1' }))
     await settle(rt)
     assert.match(textOf(rt.node), /本地资产待确认提案（1）/)
     assert.match(textOf(rt.node), /快捷灵感/)
@@ -1150,8 +1167,102 @@ test('dock: conversation.input.dock registers, hides when empty, and confirms or
     await settle(rt)
     assert.deepEqual(committed, ['dock-1'])
     assert.match(textOf(rt.node), /已提交「快捷灵感」/)
+    rt.render(host.React.createElement(dockEntry.Component, { sessionId: 'ses-1', useSession: sel => sel({ blank: true }) }))
+    await settle(rt)
+    assert.equal(rt.node, null, 'result note clears on blank session switch')
     rt.dispose()
   } finally { mock.restore() }
+})
+
+test('dock: registers generic request source on dshBot, hides bar when owned, and portals ProposalDialog to document.body', async () => {
+  const prevWin = globalThis.window
+  const prevDoc = globalThis.document
+  const portalTargets = []
+  const windowObj = { location: undefined, __ModuleLoader__: undefined, addEventListener() {}, removeEventListener() {}, dispatchEvent() {} }
+  const hostDoc = createFakeDocument()
+  hostDoc.body = { nodeType: 1 }
+  const runtime = createReact()
+  const fakeReactDOM = { createPortal(node, target) { portalTargets.push(target); return node } }
+  let def = null
+  windowObj.__ModuleLoader__ = { load(d) { def = d } }
+  new Function('window', 'document', clientSource)(windowObj, hostDoc)
+  const plugin = def.factory((id) => (id === 'react-dom' ? fakeReactDOM : runtime.React))
+  const registered = {}
+  const sections = []
+  const disposers = []
+  let reqSource = null
+  let unregCount = 0
+  const ctx = {
+    locale: {
+      register(ns, dicts) { registered[ns] = dicts; return () => {} },
+      getSnapshot() { return { locale: 'zh' } },
+      subscribe() { return () => {} },
+      bind(ns) { return (k, p) => interpolate(registered[ns].zh[k] || k, p) },
+    },
+    effect(fn) { const d = fn(); if (d) disposers.push(d); return d },
+    slots: { inject(_n, cb) { return cb() }, register(meta, Comp) { sections.push({ meta, Comp }); return () => {} } },
+  }
+  const committed = []
+  const mock = installFetch((body) => {
+    if (body.action === 'catalog') {
+      return {
+        ok: true,
+        result: readyCatalog({
+          libraries: [...readyCatalog().libraries, { id: 'insights', name: '认知库' }],
+          pending: [{
+            token: 'bt1', op: 'create', before: null, sessionId: 'ses-bot',
+            after: { id: 'a2', name: 'Bot 提案', library: 'insights', tags: ['智能体'], lifecycle: 'active' },
+            rel: 'insights/a2', warnings: [], expiresAt: new Date(Date.now() + 3600000).toISOString(),
+          }],
+        }),
+      }
+    }
+    if (body.action === 'commit') {
+      committed.push(body.input.token)
+      return { ok: true, result: { id: 'a2', rel: 'insights/a2', indexed: true } }
+    }
+    throw new Error('unexpected ' + body.action)
+  })
+  try {
+    windowObj.dshBot = {
+      ownsSessionRequests: sid => sid === 'ses-bot',
+      registerRequestSource(src) { reqSource = src; return () => { unregCount += 1 } },
+    }
+    plugin.apply(ctx)
+    assert.ok(reqSource, 'generic request source registered')
+    assert.equal(reqSource.id, 'dsh-local-assets')
+    assert.equal(windowObj.__dshLocalAssets, undefined, 'no plugin-specific global bridge')
+    const dockEntry = sections.find(s => s.meta.name === 'conversation.input.dock')
+    globalThis.window = windowObj
+    globalThis.document = hostDoc
+    runtime.render(runtime.React.createElement(dockEntry.Comp, { sessionId: 'ses-bot' }))
+    await settle(runtime)
+    assert.equal(runtime.node, null, 'dock bar is suppressed when DK Bots owns the session')
+    const items = reqSource.getItems()
+    assert.equal(items.length, 1)
+    assert.equal(items[0].id, 'bt1')
+    assert.equal(items[0].sessionId, 'ses-bot')
+    assert.equal(items[0].detail, 'Bot 提案')
+    assert.equal(items[0].badge, '认知库')
+    assert.equal(items[0].formatWaitLabel(2), '本地资产待确认提案（2）')
+    const detailsAct = items[0].actions.find(a => a.isDetails)
+    assert.equal(detailsAct.onAction(), true)
+    runtime.render(runtime.React.createElement(dockEntry.Comp, { sessionId: 'ses-bot' }))
+    await settle(runtime)
+    assert.ok(portalTargets.includes(hostDoc.body), 'ProposalDialog Modal portals to document.body')
+    assert.match(textOf(runtime.node), /确认变更提案/)
+    const confirmAct = items[0].actions.find(a => a.key === 'confirm')
+    await confirmAct.onAction()
+    assert.deepEqual(committed, ['bt1'])
+    runtime.dispose()
+    for (const d of disposers) d()
+    assert.equal(unregCount, 1, 'request source unregistered on dispose')
+    assert.equal(detailsAct.onAction(), false, 'returns false when no dock host is mounted')
+  } finally {
+    globalThis.window = prevWin
+    globalThis.document = prevDoc
+    mock.restore()
+  }
 })
 
 test('create modal: quick note defaults to the ideas library and confirm is not autofocus', async () => {
