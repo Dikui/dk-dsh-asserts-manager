@@ -91,6 +91,9 @@
       'assets.prev': '上一页',
       'assets.next': '下一页',
       'assets.healthWarn': '索引异常',
+      'assets.healthMissing': '路径不存在',
+      'assets.healthUnbound': '目录未绑定',
+      'assets.healthUnsafe': '路径不安全',
       'assets.updatedAt': '更新于 {time}',
       'assets.noSummary': '暂无摘要',
       'assets.open': '查看详情',
@@ -494,6 +497,9 @@
       'assets.prev': 'Previous',
       'assets.next': 'Next',
       'assets.healthWarn': 'Index issue',
+      'assets.healthMissing': 'Path missing',
+      'assets.healthUnbound': 'Unbound folder',
+      'assets.healthUnsafe': 'Unsafe path',
       'assets.updatedAt': 'Updated {time}',
       'assets.noSummary': 'No summary yet',
       'assets.open': 'View details',
@@ -1756,12 +1762,13 @@
       var tone = LIBRARY_TONES[meta.library] || 'neutral'
       var tags = Array.isArray(meta.tags) ? meta.tags : []
       var shownTags = tags.slice(0, 4)
-      return h('button', { type: 'button', className: 'la-asset-card', onClick: function () { props.onOpen(meta.id) }, 'aria-label': meta.name },
+      var warning = healthWarning(row.health)
+      return h('button', { type: 'button', className: 'la-asset-card', onClick: function () { props.onOpen(meta.id) }, 'aria-label': warning ? meta.name + ' — ' + warning : meta.name },
         h('span', { className: 'la-asset-card-top' },
           h('span', { className: 'la-lib-avatar la-tone-' + tone }, h(Icon, { name: LIBRARY_ICONS[meta.library] || 'folder', size: 18 })),
           h('span', { className: 'la-asset-card-lib' }, props.libraryLabel),
           h('span', { className: 'la-flex-spacer' }),
-          ifHealth(row),
+          warning ? h('span', { className: 'la-health-flag', title: typeof row.health === 'string' ? row.health : warning }, h(Icon, { name: 'alertTriangle', size: 13 }), warning) : null,
           h(Badge, { tone: LIFECYCLE_TONES[meta.lifecycle] || 'neutral' }, t('lifecycle.' + (meta.lifecycle || 'inbox')))),
         h('span', { className: 'la-asset-card-name' }, meta.name || '—'),
         h('span', { className: 'la-asset-card-summary' }, meta.summary || t('assets.noSummary')),
@@ -1770,8 +1777,12 @@
           h('span', { className: 'la-asset-card-time' }, h(Icon, { name: 'clock', size: 13 }), t('assets.updatedAt', { time: formatTime(meta.updated_at) })),
           h('span', { className: 'la-asset-card-open' }, t('assets.open'), h(Icon, { name: 'chevronRight', size: 15 }))))
     }
-    function ifHealth(row) {
-      return row && row.health ? h('span', { className: 'la-health-flag', title: typeof row.health === 'string' ? row.health : t('assets.healthWarn') }, h(Icon, { name: 'alertTriangle', size: 13 }), t('assets.healthWarn')) : null
+    function healthWarning(health) {
+      if (!health || health === 'ok') return null
+      if (health === 'missing') return t('assets.healthMissing')
+      if (health === 'unbound') return t('assets.healthUnbound')
+      if (health === 'unsafe') return t('assets.healthUnsafe')
+      return t('assets.healthWarn')
     }
 
     function AssetsTab(props) {

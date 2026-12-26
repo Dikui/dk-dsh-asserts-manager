@@ -727,6 +727,36 @@ test('proposal edits preview on the bridge and submit all decisions in one confi
   assert.deepEqual(mock.calls.filter(c=>c.body.action==='commit').map(c=>c.body.input),[{token:'draft',review:{updateId:'old',decisions:[{name:'新词',action:'alias_of',target:'知识管理'}]}}])
 })
 
+test('asset cards: healthy assets and rows without a health status show no warning', async t => {
+  const items = [
+    { meta: { id: 'a', name: '正常资产', library: 'ideas' }, health: 'ok' },
+    { meta: { id: 'b', name: '无状态资产', library: 'ideas' } },
+  ]
+  const { mock, rt } = await bootReady(({ action }) => ({ ok: true, result: action === 'catalog' ? readyCatalog() : { items, total: items.length } }), makeHost())
+  t.after(() => { rt.dispose(); mock.restore() })
+  for (const { meta } of items) {
+    const card = findButton(rt.node, meta.name)
+    assert.ok(card, meta.name)
+    assert.doesNotMatch(textOf(card), /索引异常/)
+  }
+})
+
+for (const [locale, labels] of Object.entries({
+  zh: { missing: '路径不存在', unbound: '目录未绑定', unsafe: '路径不安全', unknown: '索引异常' },
+  en: { missing: 'Path missing', unbound: 'Unbound folder', unsafe: 'Unsafe path', unknown: 'Index issue' },
+})) {
+  test(`asset cards: show the specific health warning or a fallback in ${locale}`, async t => {
+    const items = Object.keys(labels).map(health => ({ health, meta: { id: health, name: `Asset ${health}`, library: 'ideas' } }))
+    const { mock, rt } = await bootReady(({ action }) => ({ ok: true, result: action === 'catalog' ? readyCatalog() : { items, total: items.length } }), makeHost({ locale }))
+    t.after(() => { rt.dispose(); mock.restore() })
+    for (const { meta, health } of items) {
+      const card = findButton(rt.node, meta.name)
+      assert.ok(card, meta.name)
+      assert.ok(textOf(card).includes(labels[health]), `${health}: ${textOf(card)}`)
+    }
+  })
+}
+
 test('navigation: native buttons switch five labelled regions without ARIA tab roles', async t => {
   const { mock, rt } = await bootReady(({ action }) => ({ ok: true, result: action === 'catalog' ? readyCatalog()
     : action === 'tags' ? { tags: [], total: 0, tagVersion: 'v1' } : { items: [], total: 0 } }), makeHost())
