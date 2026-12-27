@@ -1,5 +1,14 @@
 export const fields = ['tags', 'summary', 'status', 'source', 'notes']
 export const modes = ['shared_vocabulary_isolated_stats', 'strict_per_library']
+export const createModes = ['review','inbox','active']
+// Resolve legacy catalogs without rewriting their revision or invalidating pending proposals.
+export function agentCreateMode(rule) {
+  if (rule.agentCreateMode !== undefined) {
+    if (!createModes.includes(rule.agentCreateMode)) throw Error('Agent 新建资产写入策略无效')
+    return rule.agentCreateMode
+  }
+  return rule.allowAgentDirectInbox === true ? 'inbox' : 'review'
+}
 const tree = [
   {layer:'拿来即用', tools:'自用软件、插件、CLI、可执行脚本、API、服务；产品用途不明选 tools，备选 market', materials:'可复制改写的 Prompt、模板、文案、视觉/音频/3D 原料'},
   {layer:'外部情报', market:'竞品、用户真实痛点、商业模式、定价、趋势、商业机会'},
@@ -39,7 +48,8 @@ export function catalogLibrary(lib) {
 }
 export const builtinIds = presets.map(l=>l.id)
 export function policy(global,usedTagCount) {
-  return {requireUserConfirmation:true,allowAgentDirectCommit:false,allowAgentDirectInbox:global.allowAgentDirectInbox===true,decisionTree:tree,boundaries,
+  const mode=agentCreateMode(global)
+  return {agentCreateMode:mode,requireUserConfirmation:mode==='review',allowAgentDirectCommit:mode==='active',allowAgentDirectInbox:mode==='inbox',decisionTree:tree,boundaries,
     dedup:{enabled:global.dedup.enabled,groups:[2,3]},tagPolicy:{...global.tagPolicy,recommended:[3,5],maxNew:2,coldThreshold:30,coldMax:4,
       effectiveMax:global.tagPolicy.allowCandidateTags?(usedTagCount<30?4:2):0,
       naming:'2～6 字名词或专名，不用动宾短语或句子；预计覆盖 ≥3 条才新建。通用缩写用英文 AI、LLM、CLI、Prompt，概念用中文。'}}
@@ -51,8 +61,8 @@ export function upgrade(c={schema_version:1,global:{instructions:'',required:[]}
   g.tagPolicy.visibility ??= modes[0]
   g.dedup ??= {}
   g.dedup.enabled ??= true
-  g.allowAgentDirectInbox ??= false
-  if (!modes.includes(g.tagPolicy.visibility)||typeof g.tagPolicy.allowCandidateTags!=='boolean'||typeof g.dedup.enabled!=='boolean'||typeof g.allowAgentDirectInbox!=='boolean') throw Error('标签或查重策略无效')
+  if (g.allowAgentDirectInbox===undefined) g.agentCreateMode=agentCreateMode(g)
+  if (!modes.includes(g.tagPolicy.visibility)||typeof g.tagPolicy.allowCandidateTags!=='boolean'||typeof g.dedup.enabled!=='boolean') throw Error('标签或查重策略无效')
   for (const template of presets) {
     const l=c.libraries.find(x=>x.id===template.id)
     if (!l) { c.libraries.push(structuredClone(template)); continue }

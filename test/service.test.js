@@ -14,27 +14,83 @@ async function intakePlan(d,patch=complete,extra={}){
   const {dedupToken}=await d('search',{groups:['收据','分类']})
   return {op:'create',patch,dedupToken,...extra}
 }
-test('direct creation requires host authority, five fields and a fresh search; duplicates become proposals',async t=>{
-  const {d,u}=await setup(t)
+test('only the owner can enable direct creation; plan fields cannot grant it',async t=>{
+  const {d,catalog}=await setup(t)
+  assert.equal((await d('catalog')).global.agentCreateMode,'review')
+  await assert.rejects(d('configure',{configVersion:catalog.configVersion,global:{agentCreateMode:'active'}}),/仅用户/)
   const spoof=await d('plan',await intakePlan(d,{...complete,lifecycle:'active'},{actor:'requested'}))
   assert.ok(spoof.token&&!spoof.committed)
-  await assert.rejects(d('commit',{token:spoof.token},'requested'),/仅支持新建/)
-  await assert.rejects(d('plan',{op:'create',patch:complete},'requested'),/查重/)
+  await assert.rejects(d('plan',await intakePlan(d),'requested'),/未知调用者/)
+})
+test('active mode requires five fields and fresh dedup even when ordinary checks are disabled',async t=>{
+  const {d,u,catalog}=await setup(t)
+  await u('configure',{configVersion:catalog.configVersion,global:{agentCreateMode:'active',dedup:{enabled:false}}})
+  const tools=(await d('catalog')).libraries.find(l=>l.id==='tools')
+  assert.equal(tools.dedup.enabled,true)
+  assert.deepEqual(tools.required,fields)
+  assert.equal((await u('catalog')).global.dedup.enabled,false)
+  await assert.rejects(d('plan',{op:'create',patch:complete}),/查重/)
   for(const k of fields){
     const patch={...complete};delete patch[k]
-    await assert.rejects(d('plan',await intakePlan(d,patch),'requested'),/缺少必填字段/)
+    await assert.rejects(d('plan',await intakePlan(d,patch)),/缺少必填字段/)
   }
+  await assert.rejects(d('plan',await intakePlan(d,{...complete,library:'experience'})),/原件/)
+  await assert.rejects(d('plan',await intakePlan(d,{...complete,lifecycle:'archived'})),/非法生命周期/)
+  await assert.rejects(d('plan',await intakePlan(d,{...complete,notes:'待补充'})),/真实/)
+  await assert.rejects(d('plan',await intakePlan(d,complete,{sourceFile:'/not-allowed'})),/文件导入/)
   assert.equal((await d('search')).total,0)
-  const request=await intakePlan(d)
-  const saved=await d('plan',request,'requested')
+  assert.equal((await u('catalog')).pending.length,0)
+})
+test('active mode forces formal creation, but duplicates and edits still require approval',async t=>{
+  const {d,u,catalog}=await setup(t)
+  await u('configure',{configVersion:catalog.configVersion,global:{agentCreateMode:'active'}})
+  const request=await intakePlan(d,{...complete,lifecycle:'inbox'})
+  const saved=await d('plan',request)
   assert.ok(saved.committed&&saved.receipt.indexed)
   assert.equal(saved.after.lifecycle,'active')
-  await assert.rejects(d('plan',request,'requested'),/查重/)
-  const dup=await d('plan',await intakePlan(d,{...complete,name:'不同标题',library:'ideas'}),'requested')
+  const {token}=saved
+  assert.deepEqual(await d('commit',{token}),saved.receipt)
+  await assert.rejects(d('plan',request),/查重/)
+  const dup=await d('plan',await intakePlan(d,{...complete,name:'不同标题',library:'ideas'}))
   assert.ok(!dup.committed&&dup.token)
   assert.equal(dup.relatedAssets[0].id,saved.receipt.id)
   await u('reject',{token:dup.token})
+  const sameName=await d('plan',await intakePlan(d,{...complete,source:'另一来源'}))
+  assert.ok(sameName.token&&!sameName.committed)
+  assert.equal(sameName.relatedAssets[0].id,saved.receipt.id)
+  await u('reject',sameName)
+  const id=saved.receipt.id,{version}=await d('read',{id})
+  for(const op of ['update','archive']){
+    const p=await d('plan',{op,id,version,...(op==='update'?{patch:{name:'改名'}}:{})})
+    assert.ok(p.token&&!p.committed)
+    await assert.rejects(d('commit',{token:p.token}),/确认/)
+  }
+  assert.equal((await d('read',{id})).version,version)
+  const manual=await u('plan',{op:'create',patch:idea})
+  assert.ok(manual.token&&!manual.committed)
+  assert.equal(manual.after.lifecycle,'inbox')
   assert.equal((await d('search')).total,1)
+})
+test('legacy switches preserve the original catalog until the owner saves a new policy',async t=>{
+  const {d,u,root}=await setup(t)
+  const file=join(root,'.system/catalog.json'),legacy=JSON.parse(await readFile(file,'utf8'))
+  delete legacy.global.agentCreateMode
+  for(const enabled of [false,true]){
+    legacy.global.allowAgentDirectInbox=enabled
+    const raw=JSON.stringify(legacy)
+    await writeFile(file,raw)
+    assert.equal((await u('catalog')).global.agentCreateMode,enabled?'inbox':'review')
+    assert.equal(await readFile(file,'utf8'),raw)
+  }
+  const {configVersion}=await u('catalog')
+  await u('configure',{configVersion,global:{agentCreateMode:'active'}})
+  assert.equal(Object.hasOwn(JSON.parse(await readFile(file,'utf8')).global,'allowAgentDirectInbox'),false)
+  const restarted=createService({root});t.after(()=>restarted.close())
+  assert.equal((await restarted('catalog')).global.agentCreateMode,'active')
+  const {configVersion:next}=await u('catalog')
+  await u('configure',{configVersion:next,global:{agentCreateMode:'review'}})
+  const proposed=await d('plan',await intakePlan(d))
+  assert.ok(proposed.token&&!proposed.committed)
 })
 test('upload binds extraction to source bytes; duplicate update retains original attachment',async t=>{
   const {base,d,u}=await setup(t)
@@ -42,7 +98,7 @@ test('upload binds extraction to source bytes; duplicate update retains original
   const plan=async text=>intakePlan(d,{...complete,notes:text},{sourceFile,expectedDigest:createHash('sha256').update(text).digest('hex')})
   await writeFile(sourceFile,'原文')
   await assert.rejects(d('plan',await plan('不同'),'upload'),/文件内容已变化/)
-  await assert.rejects(d('plan',await plan('原文'),'requested'),/文件导入/)
+  await assert.rejects(d('plan',await plan('原文')),/文件导入/)
   const saved=await d('plan',await plan('原文'),'upload')
   await writeFile(sourceFile,'新内容')
   const dup=await d('plan',await plan('新内容'),'upload')
@@ -218,7 +274,7 @@ test('configure edits global and library business rules with union and tri-state
   assert.equal(tools.tagPolicy.allowCandidateTags,true)
   assert.equal(tools.dedup.enabled,true)
   assert.ok(!('permissions' in tools)&&!('level' in tools))
-  await u('configure',{configVersion:catalog.configVersion,global:{...catalog.global,required:['notes'],dedup:{enabled:true},allowAgentDirectInbox:false}})
+  await u('configure',{configVersion:catalog.configVersion,global:{...catalog.global,required:['notes'],dedup:{enabled:true},agentCreateMode:'review'}})
   catalog=await u('catalog')
   assert.equal(catalog.global.instructions,'全局规则')
   assert.deepEqual(catalog.global.required,['notes'])
@@ -240,6 +296,9 @@ test('configure edits global and library business rules with union and tri-state
     {library:{id:'tools',permissions:{search:true,read:true,plan:true}}},
     {library:{id:'tools',level:'read'}},
     {library:{id:'tools',allowAgentDirectInbox:true}},
+    {library:{id:'tools',agentCreateMode:'active'}},
+    {global:{agentCreateMode:'auto'}},
+    {global:{agentCreateMode:null}},
     {global:{permissions:{search:true,read:true,plan:true}}},
     {global:{level:'read'}},
     {global:{name:'x'}},
@@ -388,7 +447,7 @@ test('agent plan requires a separate user commit, resubmission returns receipt, 
   await assert.rejects(d('plan',{op:'create',patch:idea,sourceFile:'/tmp/not-real'}),/文件导入仅限用户新建/)
 })
 test('pending proposals persist across restarts with 24h TTL and execMeta sessionId stays owner-only',async t=>{
-  const {root,u,d,catalog}=await setup(t)
+  const {root,d}=await setup(t)
   const {dedupToken}=await d('search',{groups:['演示','工具'],tags:idea.tags})
   const p=await d('plan',{op:'create',patch:idea,dedupToken},'agent',{sessionId:'ses-exec-1',parentSessionId:'ses-parent-1'})
   assert.equal(p.sessionId,undefined,'agent tool output must not change shape')
@@ -404,7 +463,9 @@ test('pending proposals persist across restarts with 24h TTL and execMeta sessio
   assert.equal(pending[0].parentSessionId,'ses-parent-1')
   await restarted('reject',{token:p.token},'user')
   assert.equal((await restarted('catalog',{},'user')).pending.length,0)
-
+})
+test('inbox policy saves drafts even if the agent asks for active status',async t=>{
+  const {u,d,catalog}=await setup(t)
   await u('configure',{configVersion:catalog.configVersion,global:{allowAgentDirectInbox:true,dedup:{enabled:false}}})
   const direct=await d('plan',{op:'create',library:'ideas',existingTags:['随手记'],patch:{name:'直写灵感',notes:'无需确认'}})
   assert.equal(direct.committed,true)
@@ -413,10 +474,9 @@ test('pending proposals persist across restarts with 24h TTL and execMeta sessio
   assert.deepEqual(await d('commit',{token:dTok}),direct.receipt)
   assert.equal((await d('search',{q:'无需确认'})).total,1)
   const activePlan=await d('plan',{op:'create',library:'ideas',patch:{name:'正式',summary:'s',lifecycle:'active'},existingTags:['直写']})
-  assert.equal(activePlan.committed,undefined)
-  const aTok=activePlan.token
-  await assert.rejects(d('commit',{token:aTok}),/确认/)
-  assert.equal((await d('search',{q:'正式'})).total,0)
+  assert.equal(activePlan.committed,true)
+  assert.equal(activePlan.after.lifecycle,'inbox')
+  assert.equal((await d('search',{q:'正式',lifecycle:'active'})).total,0)
 })
 test('concurrent plans do not overwrite each other; fields omitted are preserved',async t=>{
   const {u,add}=await setup(t);const {id}=await add(idea,{category:'ai/video'})

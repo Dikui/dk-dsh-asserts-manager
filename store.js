@@ -5,6 +5,7 @@ import {isAbsolute, join, relative, sep} from 'node:path'
 import {isDeepStrictEqual} from 'node:util'
 import {parseDocument, stringify as yamlStringify} from 'yaml'
 import {inspectEvidence} from './evidence.js'
+import {createModes} from './rules.js'
 
 // Hard limits are intentionally small enough to bound memory use on every read.
 export const MAX_ENTRY_BYTES = 256 * 1024
@@ -265,7 +266,7 @@ function validateConfig(value) {
   const checkRule = (rule, library) => {
     if (!isPlainObject(rule)) fail('STORE_VALIDATION', '规范必须是对象')
     const keys = ['instructions', 'required', ...(library ? ['id', 'name'] : [])].sort()
-    const optional = ['permissions','level','dimensions','seeds','tagPolicy','dedup',...(library?['examples']:['allowAgentDirectInbox'])]
+    const optional = ['permissions','level','dimensions','seeds','tagPolicy','dedup',...(library?['examples']:['allowAgentDirectInbox','agentCreateMode'])]
     const own = Object.keys(rule).filter(k=>!optional.includes(k)).sort()
     if (hasOwn(rule,'level') && !['none','discover','search','read','propose'].includes(rule.level)) fail('STORE_VALIDATION','权限档位无效')
     if (keys.length !== own.length || keys.some((key, i) => key !== own[i])) {
@@ -273,6 +274,9 @@ function validateConfig(value) {
     }
     if (!library && hasOwn(rule,'allowAgentDirectInbox') && typeof rule.allowAgentDirectInbox !== 'boolean') {
       fail('STORE_VALIDATION','收集箱直写策略无效')
+    }
+    if (!library && hasOwn(rule,'agentCreateMode') && !createModes.includes(rule.agentCreateMode)) {
+      fail('STORE_VALIDATION','Agent 新建资产写入策略无效')
     }
     if (library && hasOwn(rule,'tagPolicy')) {
       if (!isPlainObject(rule.tagPolicy) || (hasOwn(rule.tagPolicy,'allowCandidateTags') && rule.tagPolicy.allowCandidateTags !== undefined && typeof rule.tagPolicy.allowCandidateTags !== 'boolean')) {

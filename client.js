@@ -43,7 +43,7 @@
       'setup.step2': '点击「初始化并连接」，让 DSH 保存本地资产中心的目录配置；插件会随即重载。',
       'setup.step3': '重载完成后，点击「重试连接」进入资产中心。',
       'setup.note': '你现有的文件不会被移动或修改。所有写入只发生在该专用目录内。',
-      'setup.agentNote': '六个内置库默认可提案，含检索和读取正文。写入始终需要你确认。',
+      'setup.agentNote': 'Agent 默认可检索、读取和提案。新建资产默认需你确认，可在全局规则中更改写入策略。',
       'review.switch': '切换至备选库', 'review.update': '改为更新原资产', 'review.reset': '恢复原提案', 'review.near': '近似标签',
       'review.create': '同意新建', 'review.alias_of': '设为已有标签别名', 'review.remove': '移除', 'review.target': '选择标准标签',
       'review.reason': '分类理由', 'review.similar': '相似资产', 'review.candidates': '候选标签 · 与资产一起确认',
@@ -298,10 +298,10 @@
       'create.ruleHint.none': '当前库没有必填项。',
       'create.planError': '生成提案失败：{message}',
       'rules.title': '规则配置',
-      'rules.desc': '分别维护全局与各资产库的规则说明、必填项、推荐维度与种子，以及候选标签和查重策略。',
+      'rules.desc': '在全局规则中设置 Agent 新建资产的写入策略。各库可单独设置必填项、标签和查重规则。',
       'rules.effectiveNote': '必填项、推荐维度与种子由全局与各库合并去重；单库候选标签与查重策略可继承全局、强制开启或强制关闭。',
       'rules.globalName': '全局规则',
-      'rules.globalDesc': '所有资产库共享的规则说明、基础必填项与推荐配置。',
+      'rules.globalDesc': '设置所有资产库共用的 Agent 写入策略、规则说明、必填项和推荐配置。',
       'rules.builtinBadge': '内置库',
       'rules.customBadge': '自定义库',
       'rules.instructions': '规则说明',
@@ -324,8 +324,14 @@
       'rules.strict': '按库严格隔离',
       'rules.candidates': '允许 Agent 提议新标签',
       'rules.dedup': '提案前强制跨库查重',
-      'rules.directInbox': '允许 Agent 直接写入收集箱（inbox）',
-      'rules.directInboxHint': '开启后，Agent 新建的收集箱草稿会直接落盘；正式入库、修改、归档和词表变更仍需人工确认。',
+      'rules.createMode': 'Agent 新建资产写入策略',
+      'rules.mode.review': '手动审批',
+      'rules.mode.inbox': '直接写入收集箱',
+      'rules.mode.active': '直接正式入库',
+      'rules.hint.review': 'Agent 新建资产只生成提案，确认后才写入。',
+      'rules.hint.inbox': 'Agent 新建的资产一律保存为收集箱草稿，转正仍需确认。',
+      'rules.hint.active': 'Agent 新建资产无需逐条确认，不经过收集箱。始终跨库查重并校验标签、摘要、状态、来源和备注。疑似重复时转为提案。经验库不支持直写，请手动新建并附日志 ZIP。',
+      'rules.saveHint': '修改已有资产仍需确认。保存规则会使原待确认提案失效。',
       'rules.inherit': '继承全局',
       'rules.tree': '跨库判定顺序与易混边界 · 命中即停',
       'rules.compare': '对比新版推荐说明',
@@ -449,7 +455,7 @@
       'setup.step2': 'Choose Initialize and connect so DSH saves the directory for Local Assets. The plugin reloads right after that.',
       'setup.step3': 'Once it has reloaded, choose Retry connection to enter Local Assets.',
       'setup.note': 'Your existing files are never moved or changed. All writes stay inside that dedicated directory.',
-      'setup.agentNote': 'Agents can propose, search and read content in all six built-in libraries by default. Writes always require your confirmation.',
+      'setup.agentNote': 'Agents can search, read and propose assets. New assets require approval by default. You can change this in global rules.',
       'review.switch': 'Switch to alternative', 'review.update': 'Update original instead', 'review.reset': 'Reset proposal', 'review.near': 'Similar tags',
       'review.create': 'Create tag', 'review.alias_of': 'Alias of existing tag', 'review.remove': 'Remove', 'review.target': 'Select canonical tag',
       'review.reason': 'Classification', 'review.similar': 'Similar assets', 'review.candidates': 'Suggested tags · confirm with asset',
@@ -704,10 +710,10 @@
       'create.ruleHint.none': 'This library has no required fields.',
       'create.planError': 'Could not prepare proposal: {message}',
       'rules.title': 'Rule settings',
-      'rules.desc': 'Maintain rule guidance, required fields, suggested dimensions and seeds, candidate tags and duplicate checks for the global scope and each library.',
+      'rules.desc': 'Choose how agents save new assets in global rules. Customize required fields, tags and duplicate checks per library.',
       'rules.effectiveNote': 'Required fields, suggested dimensions and seeds merge and deduplicate across global and library rules; library candidate-tag and duplicate-check settings can inherit global, force on, or force off.',
       'rules.globalName': 'Global rules',
-      'rules.globalDesc': 'Rule guidance, base required fields and suggestions shared by every library.',
+      'rules.globalDesc': 'Set the agent write policy, guidance, required fields and suggestions for all libraries.',
       'rules.builtinBadge': 'Built-in',
       'rules.customBadge': 'Custom',
       'rules.instructions': 'Rule guidance',
@@ -730,8 +736,14 @@
       'rules.strict': 'Strictly isolate per library',
       'rules.candidates': 'Allow agents to suggest new tags',
       'rules.dedup': 'Require cross-library duplicate checks before proposals',
-      'rules.directInbox': 'Allow agents to write directly to inbox',
-      'rules.directInboxHint': 'When enabled, new inbox drafts proposed by agents save directly; active assets, edits, archives and vocabulary changes still require confirmation.',
+      'rules.createMode': 'How agents save new assets',
+      'rules.mode.review': 'Require approval',
+      'rules.mode.inbox': 'Save directly to inbox',
+      'rules.mode.active': 'Save directly as active',
+      'rules.hint.review': 'Agents only propose new assets. Nothing is saved until you approve.',
+      'rules.hint.inbox': 'All new agent assets are saved as inbox drafts. Promotion still requires approval.',
+      'rules.hint.active': 'Skip the inbox and individual approvals. Cross-library checks and tags, summary, status, source and notes are always required. Possible duplicates need review. Create experience records manually with a log ZIP.',
+      'rules.saveHint': 'Changes to existing assets still require approval. Saving rules invalidates pending proposals.',
       'rules.inherit': 'Inherit global',
       'rules.tree': 'Cross-library classification order and boundaries · first match wins',
       'rules.compare': 'Compare recommended guidance',
@@ -1094,6 +1106,9 @@
   function ruleList(value) {
     return normalizeTags(typeof value === 'string' ? value.split(/[,，、]/) : value)
   }
+  function agentCreateMode(rule) {
+    return rule.agentCreateMode || (rule.allowAgentDirectInbox === true ? 'inbox' : 'review')
+  }
   function buildGlobalRulePayload(rule, configVersion) {
     var r = rule || {}
     var tp = ruleTagPolicy(r)
@@ -1106,7 +1121,7 @@
         seeds: ruleList(r.seeds || []),
         tagPolicy: { allowCandidateTags: tp.allowCandidateTags, visibility: tp.visibility },
         dedup: { enabled: ruleDedupEnabled(r) },
-        allowAgentDirectInbox: r.allowAgentDirectInbox === true
+        agentCreateMode: agentCreateMode(r)
       }
     }
   }
@@ -2602,7 +2617,7 @@
               h('div', null, h('span', { className: 'la-rule-label' }, t('rules.required')), h('div', { className: 'la-rule-value' }, h(RequiredList, { required: global.required }))),
               h('div', null, h('span', { className: 'la-rule-label' }, t('rules.candidates')), h('div', { className: 'la-rule-value' }, t(gTp.allowCandidateTags ? 'rules.on' : 'rules.off'))),
               h('div', null, h('span', { className: 'la-rule-label' }, t('rules.dedup')), h('div', { className: 'la-rule-value' }, t(gDedup ? 'rules.on' : 'rules.off'))),
-              h('div', null, h('span', { className: 'la-rule-label' }, t('rules.directInbox')), h('div', { className: 'la-rule-value' }, t(global.allowAgentDirectInbox ? 'rules.on' : 'rules.off')))))),
+              h('div', null, h('span', { className: 'la-rule-label' }, t('rules.createMode')), h('div', { className: 'la-rule-value' }, t('rules.mode.' + agentCreateMode(global))))))),
         h('div', { className: 'la-rule-grid' }, libs.map(function (lib) {
           var tone = LIBRARY_TONES[lib.id] || 'neutral'
           var builtin = BUILTIN_LIBRARIES.indexOf(lib.id) >= 0
@@ -2634,6 +2649,7 @@
     function RuleEditor(props) {
       var isGlobal = props.kind === 'global'
       var base = isGlobal ? (props.catalog.global || {}) : (props.lib || {})
+      var pendingCount = Array.isArray(props.catalog.pending) ? props.catalog.pending.length : 0
       var [form, setForm] = useState(function () {
         var tp = ruleTagPolicy(base)
         return {
@@ -2641,7 +2657,7 @@
           required: normalizeRequired(base.required),
           tagPolicy: { allowCandidateTags: tp.allowCandidateTags, visibility: tp.visibility },
           dedup: { enabled: ruleDedupEnabled(base) },
-          allowAgentDirectInbox: base.allowAgentDirectInbox === true,
+          agentCreateMode: agentCreateMode(base),
           dimensions: (base.dimensions || []).join(', '),
           seeds: (base.seeds || []).join(', ')
         }
@@ -2683,7 +2699,7 @@
           seeds: form.seeds,
           tagPolicy: form.tagPolicy,
           dedup: form.dedup,
-          allowAgentDirectInbox: form.allowAgentDirectInbox
+          agentCreateMode: form.agentCreateMode
         }
         var payload
         if (isGlobal) payload = buildGlobalRulePayload(rule, props.catalog.configVersion)
@@ -2703,6 +2719,11 @@
       var recommendation = !isGlobal && base.id === 'insights' && props.catalog.recommendedInsights && form.instructions !== props.catalog.recommendedInsights ? props.catalog.recommendedInsights : ''
       var body = h('form', { id: formId, className: 'la-form', onSubmit: function (e) { e.preventDefault(); submit() }, noValidate: true },
         error ? h(Notice, { tone: 'error' }, error) : null,
+        pendingCount ? h(Notice, { tone: 'warn' }, t('library.invalidatesPending', { n: pendingCount })) : null,
+        isGlobal ? h('div', { className: 'la-form-section' },
+          h(Field, { id: 'la-create-mode', label: t('rules.createMode'), htmlFor: 'la-create-mode', hint: t('rules.hint.' + form.agentCreateMode) },
+            h('select', { id: 'la-create-mode', className: 'la-select', 'aria-describedby': 'la-create-mode-hint', value: form.agentCreateMode, onChange: function (e) { set('agentCreateMode', e.target.value) } },
+              ['review', 'inbox', 'active'].map(function (mode) { return h('option', { key: mode, value: mode }, t('rules.mode.' + mode)) })))) : null,
         h('div', { className: 'la-form-section' },
           recommendation ? h('details', null,
             h('summary', null, t('rules.compare')),
@@ -2739,9 +2760,8 @@
               h('select', { id: 'la-dedup', className: 'la-select', value: triValue(form.dedup.enabled), onChange: function (e) { setDedup(parseTriValue(e.target.value)) } },
                 h('option', { value: 'inherit' }, t('rules.inherit')),
                 h('option', { value: 'on' }, t('rules.on')),
-                h('option', { value: 'off' }, t('rules.off')))),
-            isGlobal ? h(Switch, { id: 'la-direct-inbox', label: t('rules.directInbox'), desc: t('rules.directInboxHint'), checked: !!form.allowAgentDirectInbox, onChange: function (v) { set('allowAgentDirectInbox', v) } }) : null)),
-        h('p', { className: 'la-form-note' }, h(Icon, { name: 'info', size: 14 }), h('span', null, isGlobal ? t('rules.globalDesc') : t('rules.editDesc'))))
+                h('option', { value: 'off' }, t('rules.off')))))),
+        h('p', { className: 'la-form-note' }, h(Icon, { name: 'info', size: 14 }), h('span', null, isGlobal ? t('rules.saveHint') : t('rules.editDesc'))))
       var title = t(isGlobal ? 'rules.editGlobalTitle' : 'rules.editLibraryTitle')
       var subtitle = isGlobal ? t('rules.globalDesc') : (libLabel(base) + ' · ' + t('rules.editDesc'))
       return h(Modal, { title: title, subtitle: subtitle, size: 'md', onClose: busy ? undefined : props.onClose, busy: busy, alert: error || null, footer: h(React.Fragment, null,

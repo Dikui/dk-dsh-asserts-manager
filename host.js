@@ -1,7 +1,6 @@
 import {readFileSync} from 'node:fs'
 import {isAbsolute, parse, resolve} from 'node:path'
 import {createService, validateRoot} from './service.js'
-import {isUserRequestedPlan} from './chat-intent.js'
 
 const ROUTE_PATH = '/local-assets/api/dispatch'
 const REQUEST_HEADER = 'x-local-assets-request'
@@ -165,7 +164,7 @@ const patchSchema = {
     custom: {description: '自定义描述性元数据（任意 JSON 值）'},
     relations: {type: 'array', description: '关联描述列表'},
     kind: {type: 'string', description: '资产类型说明'},
-    lifecycle: {type: 'string', enum: ['inbox', 'active'], description: '仅新建时可选：默认 inbox；仅当用户在本轮明确要求入库且经可信运行时判定时会被置为 active（正式入库）；更新等操作不可修改生命周期'},
+    lifecycle: {type: 'string', enum: ['inbox', 'active'], description: '仅手动审批模式新建时指定提案去向，默认 inbox。直写模式由全局策略决定，省略此字段。'},
   },
   additionalProperties: false,
 }
@@ -178,7 +177,7 @@ function agentTools(dispatch) {
       name: 'asset_catalog',
       action: 'catalog',
       keys: [],
-      description: '读取本地资产库、分类建议和正式入库必填字段。开始检索或提案前先调用；不会返回用户的待确认提案。',
+      description: '检索或提案前读取资产库、分类建议、必填项及全局新建策略 global.agentCreateMode。',
       parameters: {type: 'object', properties: {}, additionalProperties: false},
     },
     {
@@ -195,7 +194,7 @@ function agentTools(dispatch) {
         type: 'object',
         properties: {
           q: {type: 'string', description: '全文检索关键词，多个词以空格分隔'},
-          groups:{...strings,minItems:2,maxItems:3,description:'新建前跨库查重（目标库开启查重时）：提供 2～3 组核心词，tags 可选且词表为空时可传 []。组内按空格取交集，组间及标签取并集，返回一次性 dedupToken。'},
+          groups:{...strings,minItems:2,maxItems:3,description:'新建前跨库查重：提供 2～3 组核心词，tags 可选。组内按空格取交集，组间及标签取并集，返回一次性 dedupToken。'},
           library: {...filter, description: '库 ID，可传一个或多个'},
           tags: {type: 'array', items: {type: 'string'}, description: '标签；返回同时包含这些标签的资产'},
           status: {...filter, description: '状态，可传一个或多个'},
@@ -227,8 +226,7 @@ function agentTools(dispatch) {
       name: 'asset_plan',
       action: 'plan',
       keys: planKeys,
-      requestedCreate: true,
-      description: '起草描述性元数据提案；library、existingTags、candidateTags、alternativeLibrary、classificationReason、relatedAssets、dedupToken 均放顶层。新建需 library 和 patch.name，其他操作需 id 和最新 version。仅当用户在本轮对话中明确点名这批资料并要求入库时，可信的运行时会为新建（create）请求自动正式入库；其他情况一律只生成提案：若全局开启收集箱直写且新建 lifecycle 为 inbox，会直接落盘并返回 committed: true 与 receipt；否则请用户在对话审批条或本地资产中心确认后再用 asset_receipt 查回执。你无法自行判断或声明用户已授权，也不得引用、编造用户消息来触发自动入库。',
+      description: '提交资产元数据。新建需 library 和 patch.name：review 待审批，inbox 直写草稿，active 校验标签、摘要、状态、来源、备注后直接正式入库，疑似重复转审批。其他操作需 id 和最新 version，均待审批。仅 committed:true 且有 receipt 表示已写入。',
       parameters: {
         type: 'object',
         properties: {
@@ -239,7 +237,7 @@ function agentTools(dispatch) {
           library:{type:'string'},alternativeLibrary:{type:'string'},classificationReason:{type:'string',maxLength:1000},
           relatedAssets:{...strings,description:'相似资产 ID'},existingTags:strings,
           candidateTags:{type:'array',items:{type:'object',additionalProperties:false,required:['name','reason'],properties:{name:{type:'string'},reason:{type:'string'}}}},
-          dedupToken:{type:'string',description:'目标库开启查重时，新建（create）需传 asset_search 返回的令牌；更新（update）无需查重'},
+          dedupToken:{type:'string',description:'新建时若直接正式入库或目标库开启查重，必传 asset_search 返回的令牌。'},
           category: {type: 'string', maxLength: 256, description: '分类目录（仅新建时生效），斜杠分隔的小写短横线标识'},
         },
         required: ['op'],
@@ -262,7 +260,7 @@ function agentTools(dispatch) {
     },
   ]
 
-  return specs.map(({name, action, keys, description, parameters, requestedCreate}) => ({
+  return specs.map(({name, action, keys, description, parameters}) => ({
     name,
     description,
     parameters,
@@ -271,10 +269,6 @@ function agentTools(dispatch) {
       const args = input === undefined ? {} : input
       assertArgs(args, keys)
       const execMeta = action === 'plan' ? extractExecSessionMeta(exec) : undefined
-      if (requestedCreate && isRecord(args) && args.op === 'create' &&
-          await isUserRequestedPlan(exec, args)) {
-        return dispatch('plan', args, 'requested', execMeta)
-      }
       return dispatch(action, args, 'agent', execMeta)
     },
   }))
@@ -296,7 +290,7 @@ function assertArgs(args, allowed) {
 function runtimeSkill() {
   return {
     name: SKILL_NAME,
-    description: '在用户专属的本地资产库中检索、阅读和提案资产；提交由用户在对话审批条或资产中心确认，仅当用户在本轮对话中明确要求把具体资料入库时，由可信运行时自动正式入库。',
+    description: '检索、阅读或整理个人本地资产时使用。新建按全局策略写入或提案，变更已有资产需用户确认。',
     source: 'runtime',
     provider: 'dsh-local-assets',
     invocation: {modelInvocable: true, userInvocable: true},

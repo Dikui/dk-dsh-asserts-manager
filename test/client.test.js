@@ -416,7 +416,7 @@ test('ux copy: rule settings are restored without access levels or host grants, 
   const restored = [
     'tab.rules', 'rules.title', 'rules.desc', 'rules.save', 'rules.saved', 'rules.edit',
     'rules.dimensions', 'rules.seeds', 'rules.vocab', 'rules.candidates', 'rules.dedup',
-    'rules.directInbox', 'rules.directInboxHint', 'rules.inherit',
+    'rules.createMode', 'rules.mode.review', 'rules.mode.inbox', 'rules.mode.active', 'rules.hint.review', 'rules.hint.inbox', 'rules.hint.active', 'rules.inherit',
     'detail.promoteHint', 'detail.experiencePromoteBlocked', 'detail.promoteWithEvidence', 'detail.promoteEvidenceLabel',
     'create.ruleHint.required', 'create.ruleHint.none', 'create.activeExperienceNeedsEvidence', 'create.missingRequired',
     'dock.title', 'dock.confirm', 'dock.detail', 'dock.reject', 'dock.refresh',
@@ -441,7 +441,7 @@ test('ux copy: rule settings are restored without access levels or host grants, 
   assert.ok(helpers.MESSAGES.zh['create.field.tagsPlaceholder'])
   assert.equal(helpers.MESSAGES.zh['field.tagsPlaceholder'], undefined)
   assert.doesNotMatch(helpers.MESSAGES.zh['setup.agentNote'], /agentLibraries|规则与权限/)
-  assert.match(helpers.MESSAGES.zh['setup.agentNote'], /六个内置库默认可提案/)
+  assert.match(helpers.MESSAGES.zh['setup.agentNote'], /新建资产默认需你确认/)
   for (const key of ['setup.desc', 'setup.rootPlaceholder', 'setup.rootHint', 'setup.submit', 'setup.retry', 'setup.waiting']) {
     assert.ok(helpers.MESSAGES.zh[key], key)
   }
@@ -474,7 +474,7 @@ test('pure helpers: search input, library name payloads, rule payloads, diffs an
     global: {
       instructions: ' organize ', required: ['tags', 'notes'], dimensions: ['alpha', 'beta'], seeds: ['seed'],
       tagPolicy: { visibility: 'strict_per_library', allowCandidateTags: true }, dedup: { enabled: false },
-      allowAgentDirectInbox: false,
+      agentCreateMode: 'review',
     },
   })
   assert.deepEqual(h.buildLibraryRulePayload({
@@ -614,7 +614,7 @@ test('setup: collect root, submit host action, show reload notice, then retry in
     await settle(rt)
     assert.match(textOf(rt.node), /连接你的资产根目录/)
     assert.doesNotMatch(textOf(rt.node), /agentLibraries|规则与权限/)
-    assert.match(textOf(rt.node), /六个内置库默认可提案/)
+    assert.match(textOf(rt.node), /新建资产默认需你确认/)
     assert.equal(mock.calls[0].body.action, 'catalog')
 
     const input = findAll(rt.node, (n) => n.kind === 'host' && n.type === 'input' && n.props.id === 'la-setup-root')[0]
@@ -908,6 +908,7 @@ test('libraries: rename keeps the id, warns about pending proposals and sends th
 test('rules tab: shows classification and merged policies, then edits global rules without name or access fields', async t => {
   let catalog = readyCatalog({
     configVersion: 5,
+    pending: [{ token: 'demo' }],
     global: {
       instructions: '全局说明', required: ['tags', 'summary'], dimensions: ['g-dim'], seeds: ['g-seed'],
       tagPolicy: { visibility: 'shared_vocabulary_isolated_stats', naming: 'kebab-case', allowCandidateTags: false },
@@ -958,7 +959,18 @@ test('rules tab: shows classification and merged policies, then edits global rul
   assert.equal(findHost(rt.node, n => n.props.id === 'la-library-name'), null, 'rule editor cannot rename')
   assert.equal(findHost(rt.node, n => n.props.id === 'la-rule-name'), null)
   assert.equal(findHost(rt.node, n => n.props.id === 'la-rule-level'), null)
-  assert.equal(findAll(rt.node, n => n.kind === 'host' && n.type === 'select' && n.props.id !== 'la-r-visibility').length, 0)
+  assert.match(textOf(rt.node), /保存会清空 1 条待确认提案/)
+  const mode = () => findHost(rt.node, n => n.props.id === 'la-create-mode')
+  assert.equal(mode().props.value, 'review')
+  assert.match(textOf(mode()), /手动审批.*直接写入收集箱.*直接正式入库/)
+  const hint = () => textOf(findHost(rt.node, n => n.props.id === mode().props['aria-describedby']))
+  assert.match(hint(), /只生成提案/)
+  mode().props.onChange({ target: { value: 'inbox' } })
+  rt.flush()
+  assert.match(hint(), /收集箱草稿/)
+  mode().props.onChange({ target: { value: 'active' } })
+  rt.flush()
+  assert.match(hint(), /不经过收集箱.*疑似重复.*日志 ZIP/)
 
   findHost(rt.node, n => n.props.id === 'la-r-instructions').props.onChange({ target: { value: '新的全局说明' } })
   rt.flush()
@@ -976,7 +988,7 @@ test('rules tab: shows classification and merged policies, then edits global rul
   rt.flush()
   findHost(rt.node, n => n.props.id === 'la-r-visibility').props.onChange({ target: { value: 'strict_per_library' } })
   rt.flush()
-  for (const id of ['la-candidates', 'la-dedup', 'la-direct-inbox']) {
+  for (const id of ['la-candidates', 'la-dedup']) {
     const control = () => findHost(rt.node, n => n.props.id === id)
     assert.equal(control().props.role, 'switch')
     assert.equal(control().props['aria-checked'], 'false')
@@ -988,9 +1000,6 @@ test('rules tab: shows classification and merged policies, then edits global rul
     assert.equal(textOf(control()).trim(), '')
   }
   form = findHost(rt.node, n => n.props.id === 'la-rule-form')
-  const hintId = findHost(form, n => n.props.id === 'la-direct-inbox').props['aria-describedby']
-  assert.ok(hintId)
-  assert.match(textOf(findHost(form, n => n.props.id === hintId)), /收集箱草稿/)
   form.props.onSubmit({ preventDefault() {} })
   await settle(rt)
   assert.equal(configured.length, 1)
@@ -1003,12 +1012,13 @@ test('rules tab: shows classification and merged policies, then edits global rul
       seeds: ['sa', 'sb'],
       tagPolicy: { visibility: 'strict_per_library', allowCandidateTags: true },
       dedup: { enabled: true },
-      allowAgentDirectInbox: true,
+      agentCreateMode: 'active',
     },
   })
   for (const key of ['name', 'permissions', 'level', 'id']) assert.equal(Object.prototype.hasOwnProperty.call(configured[0].global, key), false, key)
   assert.match(textOf(rt.node), /规则已保存/)
   assert.match(textOf(rt.node), /新的全局说明/)
+  assert.match(textOf(rt.node), /直接正式入库/)
 })
 
 test('library rule editor: adopts recommended guidance and sends only library rule fields', async t => {

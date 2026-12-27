@@ -4,7 +4,7 @@ import {constants as fs} from 'node:fs'
 import {lstat,realpath,mkdir,open,readdir} from 'node:fs/promises'
 import {Catalog} from './catalog.js'
 import {load,publishWithTags,atomicConfig,readEntry,serializeRoot,readTags,saveTags,readPending,savePending} from './store.js'
-import {fields,builtinIds,catalogLibrary,policy,presets,upgrade} from './rules.js'
+import {agentCreateMode,createModes,fields,builtinIds,catalogLibrary,policy,presets,upgrade} from './rules.js'
 import {initialize,lookup,canonical,visible,queryTags,normalizePlan,resolveTags,stats,key,manage} from './tags.js'
 
 const PROPOSAL_TTL_MS = 24 * 60 * 60 * 1000
@@ -13,12 +13,13 @@ const check=(ok,msg='参数不合法')=>{if(!ok) throw Error(msg)}
 const slug=s=>typeof s==='string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(s) && s.length<=80
 const text=(s,n=4096)=>typeof s==='string' && s.length<=n && !s.includes('\0')
 const ruleKeys=['instructions','required','dimensions','seeds','tagPolicy','dedup']
-const globalRuleKeys=[...ruleKeys,'allowAgentDirectInbox']
+const globalRuleKeys=[...ruleKeys,'allowAgentDirectInbox','agentCreateMode']
 const readOnlyGlobalKeys=new Set(['requireUserConfirmation','allowAgentDirectCommit','decisionTree','boundaries'])
 function validateRule(r,library=false){
   check(r && text(r.instructions) && Array.isArray(r.required) && r.required.every(k=>fields.includes(k)),'规范格式不正确')
   for(const k of ['dimensions','seeds'])if(r[k]!==undefined)check(Array.isArray(r[k])&&r[k].length<=64&&r[k].every(v=>text(v,80)&&v.trim()),'标签推荐配置无效')
   if(!library && r.allowAgentDirectInbox!==undefined)check(typeof r.allowAgentDirectInbox==='boolean','收集箱直写策略无效')
+  if(r.agentCreateMode!==undefined)check(!library&&createModes.includes(r.agentCreateMode),'Agent 新建资产写入策略无效')
   if(library)for(const v of [r.tagPolicy?.allowCandidateTags,r.dedup?.enabled])check(v===undefined||v===null||typeof v==='boolean','库开关无效')
   if(library) check(slug(r.id) && text(r.name,100) && r.name.trim(),'库标识或名称不正确')
 }
@@ -38,11 +39,10 @@ function globalRule(base,patch){
   for(const k of ['instructions','required','dimensions','seeds'])if(Object.hasOwn(patch,k))merged[k]=patch[k]
   const normalized=normalizeRule(merged)
   const tagPolicy={...base.tagPolicy}, dedup={...base.dedup}
-  let allowAgentDirectInbox=base.allowAgentDirectInbox===true
-  if(Object.hasOwn(patch,'allowAgentDirectInbox')){
-    check(typeof patch.allowAgentDirectInbox==='boolean','收集箱直写策略无效')
-    allowAgentDirectInbox=patch.allowAgentDirectInbox
-  }
+  if(Object.hasOwn(patch,'allowAgentDirectInbox'))check(typeof patch.allowAgentDirectInbox==='boolean','收集箱直写策略无效')
+  if(Object.hasOwn(patch,'agentCreateMode'))check(createModes.includes(patch.agentCreateMode),'Agent 新建资产写入策略无效')
+  const changesMode=Object.hasOwn(patch,'agentCreateMode')||Object.hasOwn(patch,'allowAgentDirectInbox')
+  const mode=agentCreateMode(changesMode?patch:base)
   if(Object.hasOwn(patch,'tagPolicy')){
     const tp=patch.tagPolicy
     check(tp && typeof tp==='object' && !Array.isArray(tp),'标签或查重策略无效')
@@ -54,7 +54,7 @@ function globalRule(base,patch){
     check(d && typeof d==='object' && !Array.isArray(d),'标签或查重策略无效')
     if(Object.hasOwn(d,'enabled')){check(typeof d.enabled==='boolean','标签或查重策略无效');dedup.enabled=d.enabled}
   }
-  return {...normalized,tagPolicy,dedup,allowAgentDirectInbox}
+  return {...normalized,tagPolicy,dedup,agentCreateMode:mode}
 }
 function libraryRule(base,patch){
   check(patch && typeof patch==='object' && !Array.isArray(patch),'规范格式不正确')
@@ -178,12 +178,11 @@ export function createService({root,bindings={}}={}){
   }
   async function run(action,input,actor,execMeta){
     const user=actor==='user'
-    // Only the host chooses an intake actor. Never derive authority from plan fields.
-    const upload=actor==='upload', intake=upload||actor==='requested'
-    check(user||actor==='agent'||intake,'未知调用者')
-    if(intake){
+    const upload=actor==='upload'
+    check(user||actor==='agent'||upload,'未知调用者')
+    if(upload){
       check(action==='plan'&&input.op==='create','自动入库仅支持新建')
-      check(!upload||(input.sourceFile&&!input.evidence),'自动整理仅支持普通文本文件')
+      check(input.sourceFile&&!input.evidence,'自动整理仅支持普通文本文件')
     }
     if(!root && action==='catalog')return {configured:false,libraries:[],issues:[],pending:[]}
     check(root&&isAbsolute(root)&&resolve(root)===root&&root!==parse(root).root,'请先设置专用资产根目录')
@@ -268,7 +267,7 @@ export function createService({root,bindings={}}={}){
         check(Buffer.byteLength(JSON.stringify(c,null,2))<1024**2,'库配置过大')
         await atomicConfig(root,c,revision);pending.clear();searches.clear();await persistPending();return {ok:true,id}
       }
-      c.global={...c.global,...globalRule(c.global,input.global)}
+      c.global=globalRule(c.global,input.global)
       upgrade(c)
       check(Buffer.byteLength(JSON.stringify(c,null,2))<1024**2,'库配置过大')
       await atomicConfig(root,c,revision);pending.clear();searches.clear();await persistPending();return {ok:true}
@@ -296,7 +295,8 @@ export function createService({root,bindings={}}={}){
     if(action==='catalog'){
       if(!user)return {configured:true,global,libraries:effective.map(lib=>{
         const {id,name,required,instructions,dimensions,seeds,examples,tagPolicy,dedup}=catalogLibrary(lib)
-        return {id,name,required,instructions,dimensions,examples,dedup,
+        const direct=global.agentCreateMode==='active'
+        return {id,name,required:direct?fields:required,instructions,dimensions,examples,dedup:direct?{enabled:true}:dedup,
           seeds:canonical(seeds.filter(s=>map.has(key(s))),map),
           tagPolicy:{...tagPolicy,effectiveMax:policy(lib,usedTagCount).tagPolicy.effectiveMax}}
       })}
@@ -384,6 +384,8 @@ export function createService({root,bindings={}}={}){
       return result
     }
     const create=action==='plan'&&input.op==='create'
+    const mode=create&&actor==='agent'?global.agentCreateMode:'review'
+    const intake=upload||mode==='active'
     let row=create?null:catalog.get(input.id)
     check(create||row,'资产不可用')
     if(row){
@@ -407,7 +409,10 @@ export function createService({root,bindings={}}={}){
     const now=new Date().toISOString(), id=create?randomUUID():row.meta.id
     const base=create?{id,schema_version:1,created_at:now,tags:[],storage:{mode:'managed'},lifecycle:'inbox'}:row.meta
     const patch={...input.patch}
-    if(intake){
+    if(mode!=='review'){
+      check(patch.lifecycle===undefined||['inbox','active'].includes(patch.lifecycle),'非法生命周期')
+      patch.lifecycle=mode
+    }else if(upload){
       check(!patch.lifecycle||patch.lifecycle==='active','自动入库必须为正式资产')
       patch.lifecycle='active'
     }
@@ -474,7 +479,7 @@ export function createService({root,bindings={}}={}){
     const nonce=randomUUID()
     const view={token:nonce,op:input.op,before:row?.meta??null,after,rel,warnings,expiresAt:new Date(Date.now()+PROPOSAL_TTL_MS).toISOString(),
       ...(attachment?{sourceFile:attachment.source,sourceDigest:attachment.digest}:{}),...normalized,classificationReason,relatedAssets:similar,...(alternativeLibrary?{alternativeLibrary}:{})}
-    if((intake&&!similar.length)||(!user&&create&&after.lifecycle==='inbox'&&c.global.allowAgentDirectInbox===true)){
+    if((intake&&!similar.length)||mode==='inbox'){
       const next=structuredClone(state)
       const names=canonical([...resolveTags(next.tags,view,after.library,[]),...retained],lookup(next.tags))
       after.tags=names
