@@ -356,6 +356,13 @@ test('registration: locale namespaces and style effect are valid', () => {
   const style = document.head.children[0]
   assert.equal(style.id, 'dsh-local-assets-style')
   assert.ok(style.textContent.length > 5000)
+  // A portal under document.body cannot inherit the panel's custom properties.
+  const overlayStyles = [...style.textContent.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+    .filter(([, selectors]) => selectors.split(',').some(s => s.trim() === '.la-overlay'))
+    .map(([, , declarations]) => declarations).join('\n')
+  for (const token of ['--la-solid', '--la-on-solid', '--la-muted', '--la-warning-text', '--la-success-text']) {
+    assert.match(overlayStyles, new RegExp(`${token}\\s*:`), `Portal is missing ${token}`)
+  }
   // Optional theme tokens must fall back to a public token or a local definition.
   const available = new Set([
     'bg-base', 'bg-layer-1', 'bg-layer-2', 'bg-overlay', 'border-l1', 'border-l2',
@@ -969,13 +976,21 @@ test('rules tab: shows classification and merged policies, then edits global rul
   rt.flush()
   findHost(rt.node, n => n.props.id === 'la-r-visibility').props.onChange({ target: { value: 'strict_per_library' } })
   rt.flush()
-  findHost(rt.node, n => n.props.id === 'la-candidates').props.onClick()
-  rt.flush()
-  findHost(rt.node, n => n.props.id === 'la-dedup').props.onClick()
-  rt.flush()
-  findHost(rt.node, n => n.props.id === 'la-direct-inbox').props.onClick()
-  rt.flush()
+  for (const id of ['la-candidates', 'la-dedup', 'la-direct-inbox']) {
+    const control = () => findHost(rt.node, n => n.props.id === id)
+    assert.equal(control().props.role, 'switch')
+    assert.equal(control().props['aria-checked'], 'false')
+    assert.equal(textOf(control()).trim(), '')
+    assert.ok(textOf(findHost(rt.node, n => n.type === 'label' && n.props.htmlFor === id)).trim())
+    control().props.onClick()
+    rt.flush()
+    assert.equal(control().props['aria-checked'], 'true')
+    assert.equal(textOf(control()).trim(), '')
+  }
   form = findHost(rt.node, n => n.props.id === 'la-rule-form')
+  const hintId = findHost(form, n => n.props.id === 'la-direct-inbox').props['aria-describedby']
+  assert.ok(hintId)
+  assert.match(textOf(findHost(form, n => n.props.id === hintId)), /收集箱草稿/)
   form.props.onSubmit({ preventDefault() {} })
   await settle(rt)
   assert.equal(configured.length, 1)

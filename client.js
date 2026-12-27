@@ -1480,15 +1480,14 @@
 
     function Switch(props) {
       return h('div', { className: 'la-switch-row' },
-        h('div', { className: 'la-switch-text' },
-          h('label', { className: 'la-switch-label', htmlFor: props.id }, props.label),
-          props.desc ? h('p', { className: 'la-switch-desc', id: props.id + '-desc' }, props.desc) : null),
+        h('label', { className: 'la-switch-label', htmlFor: props.id }, props.label),
         h('button', {
           id: props.id, type: 'button', role: 'switch', 'aria-checked': props.checked ? 'true' : 'false',
           'aria-describedby': props.desc ? props.id + '-desc' : undefined,
-          className: 'la-switch' + (props.checked ? ' la-switch-on' : ''),
+          className: 'la-switch',
           onClick: function () { props.onChange(!props.checked) }
-        }, h('span', { className: 'la-switch-thumb' })))
+        }, h('span', { className: 'la-switch-thumb', 'aria-hidden': 'true' })),
+        props.desc ? h('p', { className: 'la-switch-desc', id: props.id + '-desc' }, props.desc) : null)
     }
 
     function Modal(props) {
@@ -2741,9 +2740,7 @@
                 h('option', { value: 'inherit' }, t('rules.inherit')),
                 h('option', { value: 'on' }, t('rules.on')),
                 h('option', { value: 'off' }, t('rules.off')))),
-            isGlobal ? h('div', { className: 'la-rule-direct-inbox' },
-              h(Switch, { id: 'la-direct-inbox', label: t('rules.directInbox'), checked: !!form.allowAgentDirectInbox, onChange: function (v) { set('allowAgentDirectInbox', v) } }),
-              h('p', { className: 'la-form-help' }, t('rules.directInboxHint'))) : null)),
+            isGlobal ? h(Switch, { id: 'la-direct-inbox', label: t('rules.directInbox'), desc: t('rules.directInboxHint'), checked: !!form.allowAgentDirectInbox, onChange: function (v) { set('allowAgentDirectInbox', v) } }) : null)),
         h('p', { className: 'la-form-note' }, h(Icon, { name: 'info', size: 14 }), h('span', null, isGlobal ? t('rules.globalDesc') : t('rules.editDesc'))))
       var title = t(isGlobal ? 'rules.editGlobalTitle' : 'rules.editLibraryTitle')
       var subtitle = isGlobal ? t('rules.globalDesc') : (libLabel(base) + ' · ' + t('rules.editDesc'))
@@ -3372,7 +3369,8 @@
   var STYLE_ID = 'dsh-local-assets-style'
   var STYLES = `
 .la-panel{box-sizing:border-box;width:100%;height:100%;min-height:0;min-width:0;overflow:auto;padding:24px clamp(12px,3vw,36px)}
-.la-root{
+/* Modal portals mount outside the panel, so they need their own token scope. */
+.la-root,.la-overlay{
   /* Pair solid surfaces with their inverse, independent of brand hue. */
   --la-solid:var(--dsw-alias-label-primary);
   --la-on-solid:var(--dsw-alias-bg-base);
@@ -3626,7 +3624,6 @@
 .la-review-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:8px 0;overflow-wrap:anywhere}
 .la-review-row .la-v-search{flex:1 1 200px;min-width:0}
 .la-rule-card summary,.la-form-section summary{cursor:pointer;font-weight:500}
-.la-rule-direct-inbox{grid-column:1 / -1;display:flex;flex-direction:column;gap:4px}
 .la-promote-evidence{margin-top:10px;display:flex;flex-direction:column;gap:6px}
 .la-promote-evidence-label{font-size:12px;font-weight:600;color:var(--dsw-alias-label-secondary)}
 .la-dock{margin-block-end:8px;padding:10px 12px;border-radius:12px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);display:flex;flex-direction:column;gap:7px;font-size:13px}
@@ -3739,14 +3736,15 @@
 .la-check-on{border-color:var(--dsw-alias-brand-primary);background:color-mix(in srgb,var(--dsw-alias-brand-primary) 7%,var(--dsw-alias-bg-layer-1))}
 .la-switch-list{display:flex;flex-direction:column;gap:8px}
 .la-switch-item{padding:11px 13px;border-radius:12px;border:1px solid var(--dsw-alias-border-l1,var(--dsw-alias-border-l2));background:var(--dsw-alias-bg-layer-1)}
-.la-switch-row{display:flex;align-items:center;justify-content:space-between;gap:14px}
-.la-switch-text{min-width:0}
-.la-switch-label{display:block;font-size:13.5px;font-weight:620;line-height:1.45;color:var(--dsw-alias-label-primary);cursor:pointer}
-.la-switch-desc{font-size:12px;line-height:1.55;color:var(--la-muted);margin:3px 0 0}
-.la-switch{position:relative;flex:none;width:40px;height:24px;padding:0;border-radius:999px;border:1px solid var(--dsw-alias-border-l2);background:var(--dsw-alias-bg-layer-3,var(--dsw-alias-bg-layer-2));cursor:pointer;transition:background-color .16s ease,border-color .16s ease}
-.la-switch-thumb{position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:var(--la-muted);transition:transform .16s ease,background-color .16s ease;box-shadow:0 1px 2px color-mix(in srgb,var(--dsw-alias-label-primary) 20%, transparent)}
-.la-switch-on{background:var(--la-solid);border-color:var(--la-solid)}
-.la-switch-on .la-switch-thumb{transform:translateX(16px);background:var(--la-on-solid)}
+.la-switch-row{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 12px}
+.la-switch-label{overflow-wrap:anywhere;font-size:13.5px;font-weight:620;line-height:1.45;color:var(--dsw-alias-label-primary);cursor:pointer}
+.la-switch-desc{grid-column:1/-1;font-size:12.5px;line-height:1.55;color:var(--la-muted);margin:0}
+.la-switch{display:flex;align-items:center;justify-content:flex-start;width:40px;height:24px;padding:2px;border-radius:999px;border:1px solid var(--la-muted);background:var(--dsw-alias-bg-layer-2);cursor:pointer;transition:background-color .16s ease,border-color .16s ease}
+.la-switch:hover{box-shadow:0 0 0 3px color-mix(in srgb,var(--la-solid) 12%,transparent)}
+.la-switch:active{transform:scale(.95)}
+.la-switch-thumb{width:18px;height:18px;border-radius:50%;background:var(--la-muted);transition:transform .16s ease,background-color .16s ease}
+.la-switch[aria-checked=true]{background:var(--la-solid);border-color:var(--la-solid)}
+.la-switch[aria-checked=true] .la-switch-thumb{transform:translateX(16px);background:var(--la-on-solid)}
 
 /* proposal dialog */
 .la-proposal-dialog{padding-top:2px}
@@ -3852,7 +3850,7 @@
   .la-proposal-go{display:none}
 }
 @media (prefers-reduced-motion:reduce){
-  .la-root *,.la-root *::before,.la-root *::after{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important;scroll-behavior:auto !important}
+  .la-root *,.la-root *::before,.la-root *::after,.la-overlay,.la-overlay *{animation-duration:.01ms !important;animation-iteration-count:1 !important;transition-duration:.01ms !important;scroll-behavior:auto !important}
 }
 `
   function createPlugin(React, ReactDOM) {
