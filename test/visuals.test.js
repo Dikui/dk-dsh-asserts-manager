@@ -4,7 +4,7 @@ import {readFile,writeFile,readdir,symlink,unlink} from 'node:fs/promises'
 import {join} from 'node:path'
 import {fixture,post} from './host-fixture.js'
 import {createService} from '../service.js'
-import {load,publish} from '../store.js'
+import {load,publish,readPending,savePending} from '../store.js'
 import {imageLimit,validateVisuals} from '../visuals.js'
 import {randomUUID} from 'node:crypto'
 import {imagesEnabled} from '../images.js'
@@ -25,7 +25,7 @@ async function setup(t){
     return body.result
   }
   const config=async changes=>user('configure',{configVersion:(await user('catalog')).configVersion,...changes})
-  const plan=async extra=>agent('plan',{...create,dedupToken:(await agent('search',{groups:['测试','清单']})).dedupToken,diagram,...extra})
+  const plan=async extra=>agent('plan',{...create,dedupToken:(await agent('search',{groups:['测试','清单']})).dedupToken,...extra})
   const upload=async raw=>{
     const {body}=await post(state,null,{headers,raw})
     assert.equal(body.ok,true,body.error?.message)
@@ -35,71 +35,95 @@ async function setup(t){
   return {agent,user,config,root,state,catalog,plan,upload}
 }
 
-test('legacy off, fresh smart, library override and fail-closed step validation',async t=>{
-  const {root,agent,plan,config}=await setup(t)
-  const mode=async()=>(await agent('catalog')).libraries.find(l=>l.id==='ideas').visualPolicy.mode
-  assert.equal(await mode(),'smart')
+test('retired settings are ignored without rewriting the catalog until the next rule save',async t=>{
+  const {root,agent,user,plan,config}=await setup(t)
   const path=join(root,'.system/catalog.json'), legacy=JSON.parse(await readFile(path))
-  delete legacy.global.visualMode
+  assert.doesNotMatch(JSON.stringify(legacy),/visualMode/)
+  legacy.global.visualMode='smart'
+  legacy.libraries[0].visualMode='manual'
   await writeFile(path,JSON.stringify(legacy))
-  assert.equal(await mode(),'off')
-  await assert.rejects(plan(),/关闭/)
-  await config({library:{id:'ideas',visualMode:'manual'}})
-  assert.equal(await mode(),'manual')
-  for(const d of [null,{...diagram,kind:'svg'},{...diagram,url:'x'},{...diagram,steps:['一','二']},{...diagram,steps:Array(7).fill('一')},
-    ...['','x'.repeat(41),'https://a','<svg>','data:image/png','[x](a)','\u0000'].map(title=>({...diagram,title}))]){
-    await assert.rejects(plan({diagram:d}))
-  }
+  assert.doesNotMatch(JSON.stringify([await user('catalog'),await agent('catalog')]),/visualMode|visualPolicy/)
+  assert.equal(await readFile(path,'utf8'),JSON.stringify(legacy))
+  await assert.rejects(config({library:{id:'ideas',visualMode:'manual'}}),/不支持/)
+  await assert.rejects(config({global:{visualMode:'smart'}}),/不支持/)
+  await assert.rejects(plan({diagram}),/不支持参数/)
+  await assert.rejects(user('plan',{...create,diagram}),/不支持参数/)
   await assert.rejects(plan({visuals:{items:[]}}))
-  await config({library:{id:'ideas',visualMode:null}})
-  assert.equal(await mode(),'off')
+  await config({global:{instructions:'新说明'}})
+  assert.doesNotMatch(await readFile(path,'utf8'),/visualMode/)
 })
 
-test('manual approval keeps inbox destination; skip, switch, smart direct, replace and duplicate',async t=>{
-  const {agent,user,config,plan}=await setup(t)
-  await config({global:{agentCreateMode:'inbox',visualMode:'manual'}})
-  await config({library:{id:'tools',visualMode:'off'}})
-  const p=await plan({alternativeLibrary:'tools'})
-  assert.ok(!p.committed&&p.hasDiagramRequest)
-  const changed=await user('preview',{token:p.token,review:{targetLibrary:'tools'}})
-  assert.ok(changed.diagramBlocked&&!changed.after.visuals)
-  const skipped=await user('commit',{token:p.token,review:{includeDiagram:false}})
-  assert.equal(skipped.diagramSaved,false)
-  assert.equal((await agent('read',{id:skipped.id})).hasDiagram,false)
-  await config({global:{visualMode:'smart'}})
-  const saved=await plan({patch:{name:'独立操作'}})
-  assert.ok(saved.committed&&saved.receipt.diagramSaved)
-  const {id}=saved.receipt, row=await agent('read',{id})
-  assert.equal(row.meta.lifecycle,'inbox')
-  assert.ok(row.hasDiagram&&!row.meta.visuals)
-  const change={op:'update',id,version:row.version,diagram:{...diagram,title:'修正步骤'}}
-  await assert.rejects(agent('plan',{...change,patch:{summary:'文字'}}),/单独/)
-  const {token}=await agent('plan',change)
-  await assert.rejects(agent('receipt',{token}),/确认/)
-  assert.ok((await user('commit',{token})).diagramSaved)
-  await assert.rejects(agent('plan',change),/修改/)
-  const dup=await plan({patch:{name:'独立操作'}})
-  assert.ok(!dup.committed)
-  const receipt=await user('commit',approval(dup,{updateId:id}))
-  assert.equal(receipt.diagramSaved,false)
-  assert.equal((await user('read',{id})).meta.visuals.items[0].title,'修正步骤')
+function legacyVisuals(){
+  const id=randomUUID()
+  return {coverId:id,items:[{...diagram,id,source:'agent',template:1}]}
+}
+
+test('legacy pending creates keep their text; obsolete visual-only updates cannot be approved',async t=>{
+  const {root,plan,user,agent}=await setup(t)
+  const {id}=await user('commit',await user('plan',{...create,patch:{name:'已有记录'}}))
+  const {version}=await agent('read',{id})
+  const {token}=await plan({alternativeLibrary:'tools'})
+  const other=await plan({patch:{name:'另一条'}})
+  const update=await agent('plan',{op:'update',id,version})
+  const saved=await readPending(root)
+  for(const {view} of saved){
+    if(![token,update.token].includes(view.token))continue
+    Object.assign(view,{hasDiagramRequest:true,diagramIncluded:true})
+    view.after.visuals=legacyVisuals()
+  }
+  await savePending(root,saved)
+  const restart=createService({root});t.after(()=>restart.close())
+  const owner=(action,input)=>restart(action,input,'user')
+  const {pending}=await owner('catalog')
+  assert.deepEqual(pending.map(p=>p.token),[token,other.token])
+  assert.doesNotMatch(JSON.stringify(await readPending(root)),/diagram|visuals/i)
+  await assert.rejects(owner('commit',approval(update)),/过期/)
+  assert.equal((await owner('read',{id})).version,version)
+  await assert.rejects(owner('commit',{token,review:{includeDiagram:true}}),/审批选项/)
+  const review={targetLibrary:'tools'}
+  assert.equal((await owner('preview',{token,review})).after.library,'tools')
+  const result=await owner('commit',{token,review})
+  const {meta}=await owner('read',{id:result.id})
+  assert.equal(meta.name,create.patch.name)
+  assert.ok(!meta.visuals)
 })
 
-test('all nine create/diagram policy combinations enforce approval without changing destination',async t=>{
+test('stored legacy visuals survive reindexing and text edits without leaking to the Agent',async t=>{
+  const {root,agent,user}=await setup(t)
+  const {id,rel}=await user('commit',await user('plan',create))
+  const {meta,version}=await load(root,rel)
+  const visuals=legacyVisuals()
+  await publish(root,{rel,meta:{...meta,visuals},version})
+  await user('rebuild')
+  assert.deepEqual((await user('search')).items[0].cover,{kind:'steps',id:visuals.coverId,count:1})
+  const row=await agent('read',{id})
+  assert.doesNotMatch(JSON.stringify(row),/hasDiagram|visuals|检查尺寸/)
+  const edit={op:'update',id,version:row.version}
+  await assert.rejects(agent('plan',{...edit,diagram}),/不支持/)
+  await assert.rejects(user('plan',{...edit,visuals}),/未知字段/)
+  const p=await agent('plan',{...edit,patch:{summary:'更新说明'}})
+  await user('commit',approval(p))
+  assert.deepEqual((await user('read',{id})).meta.visuals,visuals)
+  for(const change of [{title:'<svg>'},{steps:['一']},{source:'user'},{template:2}]){
+    assert.throws(()=>validateVisuals({visuals:{items:[{...visuals.items[0],...change}]}}))
+  }
+})
+
+test('ordered notes stay text under every Agent create mode',async t=>{
   const {agent,user,config,plan}=await setup(t)
-  for(const agentCreateMode of ['review','inbox','active'])for(const visualMode of ['off','manual','smart']){
-    await config({global:{agentCreateMode,visualMode}})
-    const name=`${agentCreateMode}-${visualMode}`
+  for(const agentCreateMode of ['review','inbox','active']){
+    await config({global:{agentCreateMode}})
+    const name=agentCreateMode
     const patch={name,source:name,summary:'核对文件尺寸',status:'未验证',notes:diagram.steps.join(' → ')}
     const input={patch,existingTags:['尺寸']}
-    if(visualMode==='off')await assert.rejects(plan(input),/关闭/)
-    const p=await plan({...input,...(visualMode==='off'?{diagram:undefined}:{})})
-    assert.equal(!!p.committed,agentCreateMode!=='review'&&visualMode!=='manual',name)
+    const p=await plan(input)
+    assert.equal(!!p.committed,agentCreateMode!=='review',name)
     if(!p.committed)await assert.rejects(agent('receipt',{token:p.token}),/确认/)
     const result=p.receipt??await user('commit',{token:p.token})
     const row=await agent('read',{id:result.id})
     assert.equal(row.meta.lifecycle,agentCreateMode==='active'?'active':'inbox',name)
-    assert.equal(row.hasDiagram,visualMode!=='off',name)
+    assert.doesNotMatch(JSON.stringify([p,result,row]),/diagram/i)
+    assert.ok(!(await user('read',{id:result.id})).meta.visuals)
     assert.equal(row.meta.notes,patch.notes)
   }
   await assert.rejects(plan({library:'experience',patch:{name:'未附日志',summary:'说明',status:'未验证',source:'日志',notes:'复现步骤'},existingTags:['尺寸']}),/原件/)
@@ -157,24 +181,24 @@ test('managed photos: orientation, metadata stripping, bound preview, cover, pri
   assert.ok(!list.meta.visuals)
   const row=await agent('read',{id})
   assert.doesNotMatch(JSON.stringify([row,await agent('search')]),/私有图注|sha256|visuals/)
-  const update=await agent('plan',{op:'update',id,version:row.version,diagram})
+  const update=await agent('plan',{op:'update',id,version:row.version,patch:{summary:'更新说明'}})
   assert.doesNotMatch(JSON.stringify(update),/私有图注|sha256/)
   await user('commit',approval(update))
-  const withDiagram=(await user('read',{id})).meta.visuals
-  assert.equal(withDiagram.coverId,b.id)
-  assert.deepEqual((await user('search')).items[0].cover,{id:b.id,count:3,kind:'image'})
+  const originalPhotos=(await user('read',{id})).meta.visuals
+  assert.equal(originalPhotos.coverId,b.id)
+  assert.deepEqual((await user('search')).items[0].cover,{id:b.id,count:2,kind:'image'})
   const c=await upload(await sample())
   const duplicate=await user('plan',{...create,relatedAssets:[id],visuals:{items:[{uploadId:c.id}]}})
   const decision=approval(duplicate,{updateId:id})
   const preview=await user('preview',decision)
-  assert.deepEqual(preview.after.visuals,withDiagram)
+  assert.deepEqual(preview.after.visuals,originalPhotos)
   assert.match(preview.warnings.join(' '),/不导入新图片/)
   await user('commit',decision)
   assert.deepEqual(await readdir(join(root,'.system/image-uploads')),[])
   for(const op of ['archive','restore']){
     const {version}=await user('read',{id})
     await user('commit',await user('plan',{op,id,version}))
-    assert.deepEqual((await user('read',{id})).meta.visuals,withDiagram)
+    assert.deepEqual((await user('read',{id})).meta.visuals,originalPhotos)
     assert.equal((await image({id,imageId:b.id})).status,200)
   }
   const edit=async items=>{
@@ -217,7 +241,7 @@ test('only unbound drafts can be discarded; rule changes and expiry revoke stage
     return {token,imageId:id}
   }
   const first=await stage()
-  await config({global:{visualMode:'off'}})
+  await config({global:{instructions:'新规则'}})
   await assert.rejects(user('commit',first),/过期/)
   assert.deepEqual(await readdir(dir),[])
   const second=await stage()

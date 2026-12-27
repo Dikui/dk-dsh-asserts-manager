@@ -209,13 +209,7 @@
       'field.lifecycle': '生命周期',
       'field.tags': '标签',
       'field.visuals': '配图',
-      'visual.mode': 'Agent 步骤图',
-      'visual.inherit': '继承全局',
-      'visual.off': '关闭',
-      'visual.manual': '仅明确要求（需审批）',
-      'visual.smart': '智能（仅自动判断新建资产）',
-      'visual.hint': '仅将原文明确的 3–6 个连续步骤排成示意图。关闭不删除已有图，不影响手动上传。',
-      'visual.steps': 'Agent 步骤示意图',
+      'visual.legacy': '历史配图',
       'visual.user': '用户上传',
       'visual.current': '当前配图（未更改）',
       'visual.privacy': '图片会暂存到 DSH 主机，不会自动发给模型。请先遮盖账号、路径等敏感信息。',
@@ -223,7 +217,6 @@
       'visual.uploading': '正在上传第 {n} / {total} 张…',
       'visual.failure': '本次已添加 {n} 张，另有 {rest} 张未添加：{message}',
       'visual.defaultCover': '自动封面',
-      'visual.include': '同时保存步骤图',
       'visual.before': '原配图',
       'visual.after': '提交后配图',
       'visual.cover': '封面',
@@ -653,13 +646,7 @@
       'field.lifecycle': 'Lifecycle',
       'field.tags': 'Tags',
       'field.visuals': 'Visuals',
-      'visual.mode': 'Agent step diagrams',
-      'visual.inherit': 'Inherit global setting',
-      'visual.off': 'Off',
-      'visual.manual': 'On explicit request (review required)',
-      'visual.smart': 'Smart (automatic only for new assets)',
-      'visual.hint': 'Only 3–6 consecutive steps from the source. Turning this off keeps existing visuals and manual uploads.',
-      'visual.steps': 'Agent step diagram',
+      'visual.legacy': 'Legacy visual',
       'visual.user': 'User upload',
       'visual.current': 'Current visuals (unchanged)',
       'visual.privacy': 'Images are staged on the DSH host, not automatically sent to a model. Hide sensitive details such as accounts and paths first.',
@@ -667,7 +654,6 @@
       'visual.uploading': 'Uploading image {n} of {total}…',
       'visual.failure': 'Added {n} images. {rest} not added: {message}',
       'visual.defaultCover': 'Automatic cover',
-      'visual.include': 'Save the step diagram too',
       'visual.before': 'Previous visuals',
       'visual.after': 'Visuals after approval',
       'visual.cover': 'Cover',
@@ -1184,7 +1170,6 @@
     return {
       configVersion: configVersion,
       global: {
-        ...(r.visualMode ? {visualMode:r.visualMode} : {}),
         instructions: typeof r.instructions === 'string' ? r.instructions : '',
         required: normalizeRequired(r.required),
         dimensions: ruleList(r.dimensions || []),
@@ -1203,7 +1188,6 @@
       configVersion: configVersion,
       library: {
         id: trimStr(r.id),
-        ...(r.visualMode ? {visualMode:r.visualMode==='inherit'?null:r.visualMode} : {}),
         instructions: typeof r.instructions === 'string' ? r.instructions : '',
         required: normalizeRequired(r.required),
         dimensions: ruleList(r.dimensions || []),
@@ -1703,11 +1687,11 @@
       const icon=h('span',{className:'la-lib-avatar la-tone-'+tone},h(Icon,{name:LIBRARY_ICONS[meta.library]||'folder',size:18}))
       if(!cover)return icon
       return h('span',{className:'la-cover',title:t('field.visuals')+' · '+cover.count},
-        cover.kind==='steps'?h('span',{className:'la-step-icon','aria-label':t('visual.steps')},'1 → 2'):
+        cover.kind==='steps'?icon:
           h(Photo,{request:{id:meta.id,imageId:cover.id,thumbnail:true},fallback:icon}),h('small',null,cover.count))
     }
-    function Steps({item}){
-      return h('div',{className:'la-steps'},h('strong',null,item.title),
+    function LegacyVisual({item}){
+      return h('div',{className:'la-legacy-visual'},h('strong',null,item.title),
         h('ol',null,item.steps.map((step,i)=>h('li',{key:i},step))))
     }
     function coverId(v){return v.coverId || (v.items.find(x=>x.kind==='image')||v.items[0])?.id}
@@ -1726,12 +1710,12 @@
       function step(n){show((index+n+images.length)%images.length)}
       return h('section',{className:'la-gallery'},h('h3',{className:'la-section-title'},label||t('field.visuals')),
         h('div',{className:'la-frames'},v.items.map(item=>{
-          const diagram=item.kind==='steps'
-          return h('figure',{key:item.id,className:diagram?'la-diagram':''},
-            diagram?h(Steps,{item}):h('button',{type:'button',className:'la-open-photo','aria-label':t('visual.zoom')+' '+(images.indexOf(item)+1),onClick:()=>show(images.indexOf(item))},
+          const legacy=item.kind==='steps'
+          return h('figure',{key:item.id,className:legacy?'la-legacy-frame':undefined},
+            legacy?h(LegacyVisual,{item}):h('button',{type:'button',className:'la-open-photo','aria-label':t('visual.zoom')+' '+(images.indexOf(item)+1),onClick:()=>show(images.indexOf(item))},
               h(Photo,{request:request(item,true),alt:item.caption})),
             h('figcaption',null,coverId(v)===item.id?h(Badge,{small:true,tone:'brand'},t(v.coverId?'visual.cover':'visual.defaultCover')):null,' ',
-              diagram?t('visual.steps'):photoInfo(item),!diagram&&item.caption?h('div',null,item.caption):null))
+              legacy?t('visual.legacy'):photoInfo(item),item.caption?h('div',null,item.caption):null))
         })),
         current?h('dialog',{ref:zoom,className:'la-zoom','aria-label':t('visual.zoom'),onClose:()=>show(null),onKeyDown:e=>{
           if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();step(e.key==='ArrowLeft'?-1:1)}
@@ -1759,8 +1743,8 @@
         items.map((item,i)=>{
           const selected=coverId(v)===item.id
           return h('div',{key:item.id,className:'la-visual-item'},
-            h('div',{className:'la-form-help'},item.kind==='steps'?t('visual.steps'):photoInfo(item)),
-            item.kind==='steps'?h(Steps,{item}):h('div',{className:'la-visual-caption'},
+            h('div',{className:'la-form-help'},item.kind==='steps'?t('visual.legacy'):photoInfo(item)),
+            item.kind==='steps'?h(LegacyVisual,{item}):h('div',{className:'la-visual-caption'},
               h(Photo,{request:item.uploadId?{uploadId:item.uploadId,thumbnail:true}:{id,imageId:item.id,thumbnail:true}}),
               h('input',{className:'la-input','aria-label':t('visual.caption')+' '+(i+1),maxLength:200,placeholder:t('visual.caption'),value:item.caption,onChange:e=>{
                 const next=items.slice();next[i]={...item,caption:e.target.value};set({...v,items:next})
@@ -2122,7 +2106,6 @@
               h('span', { className: 'la-proposal-main' },
                 h('span', { className: 'la-proposal-line' },
                   h('span', { className: 'la-proposal-name' }, proposalDisplayName(p)),
-                  p.diagramIncluded ? h(Badge,{tone:'brand',small:true},t('visual.steps')) : null,
                   h(Badge, { tone: OP_TONES[p.op] || 'neutral', small: true }, t('op.' + p.op)),
                   expired ? h(Badge, { tone: 'error', small: true }, t('proposal.expiredBadge')) : null),
                 h('span', { className: 'la-proposal-meta' }, h('span', { className: 'la-mono' }, p.rel || t('common.notSet'))),
@@ -2349,8 +2332,6 @@
           isNew ? h(Notice, { tone: 'info' }, t('proposal.newAsset')) : null,
           h('section', { className: 'la-detail-section' },
             h('h3', { className: 'la-section-title' }, t('proposal.changes')),
-            original.hasDiagramRequest && original.op==='create' && !p.diagramBlocked ? h('label',{className:'la-review-row'},
-              h('input',{type:'checkbox',checked:p.diagramIncluded,disabled:!!busy||expired,onChange:function(e){preview(Object.assign({},review,{includeDiagram:e.target.checked}))}}),t('visual.include')) : null,
             visualsChanged && p.before && p.before.visuals ? h(Gallery,{meta:p.before,label:t('visual.before')}) : null,
             !visualsChanged && p.after.visuals && changes.some(d=>d.key==='summary'||d.key==='notes') ? h(Gallery,{meta:p.after,label:t('visual.current')}) : null,
             visualsChanged ? (p.after.visuals ? h(Gallery,{meta:p.after,before:p.before,token:p.token,label:t('visual.after')}) : h('p',null,t('visual.after'),' —')) : null,
@@ -2837,7 +2818,6 @@
               h('div', null, h('span', { className: 'la-rule-label' }, t('rules.required')), h('div', { className: 'la-rule-value' }, h(RequiredList, { required: global.required }))),
               h('div', null, h('span', { className: 'la-rule-label' }, t('rules.candidates')), h('div', { className: 'la-rule-value' }, t(gTp.allowCandidateTags ? 'rules.on' : 'rules.off'))),
               h('div', null, h('span', { className: 'la-rule-label' }, t('rules.dedup')), h('div', { className: 'la-rule-value' }, t(gDedup ? 'rules.on' : 'rules.off'))),
-              h('div', null, h('span', { className: 'la-rule-label' }, t('visual.mode')), h('div',{className:'la-rule-value'},t('visual.'+(global.visualMode||'off')))),
               h('div', null, h('span', { className: 'la-rule-label' }, t('rules.createMode')), h('div', { className: 'la-rule-value' }, t('rules.mode.' + agentCreateMode(global))))))),
         h('div', { className: 'la-rule-grid' }, libs.map(function (lib) {
           var tone = LIBRARY_TONES[lib.id] || 'neutral'
@@ -2858,7 +2838,6 @@
               h(Button, { size: 'sm', icon: 'edit', onClick: function () { props.onEdit(lib) } }, t('rules.edit'))),
             h('div', { className: 'la-rule-body' },
               h('p', { className: 'la-rule-instructions' + (lib.instructions ? '' : ' la-muted') }, lib.instructions || t('rules.instructionsEmpty')),
-              h('div',{className:'la-rule-row'},h('span',{className:'la-rule-label'},t('visual.mode')),h('div',{className:'la-rule-value'},lib.visualMode?'':t('visual.inherit')+' · ',t('visual.'+(lib.visualMode||global.visualMode||'off')))),
               dimensions.length ? h('div', { className: 'la-rule-row' }, h('span', { className: 'la-rule-label' }, t('rules.dimensions')), h('p', { className: 'la-rule-instructions' }, joinList(dimensions))) : null,
               seeds.length ? h('div', { className: 'la-rule-row' }, h('span', { className: 'la-rule-label' }, t('rules.seeds')), h('p', { className: 'la-rule-instructions' }, joinList(seeds))) : null,
               h('div', { className: 'la-rule-row la-rule-row-split' },
@@ -2880,7 +2859,6 @@
           tagPolicy: { allowCandidateTags: tp.allowCandidateTags, visibility: tp.visibility },
           dedup: { enabled: ruleDedupEnabled(base) },
           agentCreateMode: agentCreateMode(base),
-          visualMode: base.visualMode || (isGlobal?'off':'inherit'),
           dimensions: (base.dimensions || []).join(', '),
           seeds: (base.seeds || []).join(', ')
         }
@@ -2922,8 +2900,7 @@
           seeds: form.seeds,
           tagPolicy: form.tagPolicy,
           dedup: form.dedup,
-          agentCreateMode: form.agentCreateMode,
-          visualMode: form.visualMode
+          agentCreateMode: form.agentCreateMode
         }
         var payload
         if (isGlobal) payload = buildGlobalRulePayload(rule, props.catalog.configVersion)
@@ -2944,9 +2921,6 @@
       var body = h('form', { id: formId, className: 'la-form', onSubmit: function (e) { e.preventDefault(); submit() }, noValidate: true },
         error ? h(Notice, { tone: 'error' }, error) : null,
         pendingCount ? h(Notice, { tone: 'warn' }, t('library.invalidatesPending', { n: pendingCount })) : null,
-        h(Field,{id:'la-visual-mode',label:t('visual.mode'),htmlFor:'la-visual-mode',hint:t('visual.hint')},
-          h('select',{id:'la-visual-mode',className:'la-select',value:form.visualMode,onChange:function(e){set('visualMode',e.target.value)}},
-            (isGlobal?[]:['inherit']).concat(['off','manual','smart']).map(function(k){return h('option',{key:k,value:k},t('visual.'+k))}))),
         isGlobal ? h('div', { className: 'la-form-section' },
           h(Field, { id: 'la-create-mode', label: t('rules.createMode'), htmlFor: 'la-create-mode', hint: t('rules.hint.' + form.agentCreateMode) },
             h('select', { id: 'la-create-mode', className: 'la-select', 'aria-describedby': 'la-create-mode-hint', value: form.agentCreateMode, onChange: function (e) { set('agentCreateMode', e.target.value) } },
@@ -3378,7 +3352,6 @@
         var warnings = Array.isArray(p.warnings) ? p.warnings.filter(Boolean) : []
         var expired = isProposalExpired(p)
         var rows = [{ label: t('proposal.op'), value: t('op.' + p.op) }]
-        if(p.diagramIncluded)rows.push({label:t('field.visuals'),value:t('visual.steps')})
         if (tags.length) rows.push({ label: t('field.tags'), value: tags.slice(0, 6).join(' · ') })
         if (lifecycle) rows.push({ label: t('field.lifecycle'), value: lifecycle })
         var extraRows = summary ? [{ label: t('field.summary'), value: summary }] : []
@@ -3490,7 +3463,6 @@
             h('button', { type: 'button', className: 'la-dock-link', onClick: dockRefresh, disabled: !!busy }, t('dock.refresh'))),
           h('div', { className: 'la-dock-body' },
             h(Badge, { tone: OP_TONES[p.op] || 'neutral', small: true }, t('op.' + p.op)),
-            p.diagramIncluded ? h(Badge,{tone:'brand',small:true},t('visual.steps')) : null,
             lib ? h('span', { className: 'la-dock-lib' }, lib) : null,
             h('span', { className: 'la-dock-name' }, proposalDisplayName(p)),
             tags.length ? h('span', { className: 'la-dock-tags' }, tags.slice(0, 4).join(' · ')) : null),
@@ -3855,19 +3827,16 @@
 .la-gallery,.la-visual-editor{margin:16px 0 0;padding:0;border:none;min-width:0}
 .la-frames{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:12px}
 .la-frames figure{margin:0;min-width:0}
+.la-legacy-frame{grid-column:1/-1}
 .la-frames figcaption,.la-drop small{color:var(--la-muted);font-size:12px;overflow-wrap:anywhere;line-height:1.6;margin-top:5px}
-.la-photo,.la-step-icon{display:grid;place-items:center;width:100%;height:100%;font-size:12px;overflow:hidden}
+.la-photo{display:grid;place-items:center;width:100%;height:100%;font-size:12px;overflow:hidden}
 .la-photo img{grid-area:1/1;width:100%;height:100%;min-height:0;min-width:0;object-fit:contain}
-.la-cover{width:48px;height:48px;position:relative;flex:none;overflow:hidden;border-radius:9px;background:var(--dsw-alias-bg-layer-1)}
+.la-cover{display:grid;place-items:center;width:48px;height:48px;position:relative;flex:none;overflow:hidden;border-radius:9px;background:var(--dsw-alias-bg-layer-1)}
 .la-cover img{object-fit:cover}
 .la-cover small{position:absolute;bottom:0;right:0;background:var(--la-solid);color:var(--la-on-solid);border-radius:6px 0 0;padding:1px 5px;font-size:10px}
-.la-open-photo,.la-steps,.la-drop,.la-visual-item{padding:12px;background:var(--dsw-alias-bg-base);border-radius:12px;border:1px solid var(--dsw-alias-border-l2);color:inherit;font:inherit}
+.la-open-photo,.la-legacy-frame,.la-drop,.la-visual-item{padding:12px;background:var(--dsw-alias-bg-base);border-radius:12px;border:1px solid var(--dsw-alias-border-l2);color:inherit;font:inherit}
 .la-open-photo{display:block;width:100%;height:144px;padding:0;cursor:zoom-in;overflow:hidden}
-.la-step-icon,.la-steps li::marker{color:var(--dsw-alias-brand-primary);font-weight:650}
-.la-steps{overflow-wrap:anywhere;font-size:14px;line-height:1.6}
-.la-diagram{grid-column:1/-1}
-.la-steps ol{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,128px),1fr));gap:8px;margin:10px 0 0;padding:0;list-style-position:inside}
-.la-steps li{padding:8px 10px;border-radius:8px;background:color-mix(in srgb,var(--dsw-alias-brand-primary) 8%,transparent)}
+.la-legacy-visual{overflow-wrap:anywhere;font-size:14px;line-height:1.6}
 .la-zoom{max-width:92vw;max-height:90vh;border:none;border-radius:14px;color:inherit;background:var(--dsw-alias-bg-layer-1);overflow-wrap:anywhere}
 .la-zoom::backdrop{background:color-mix(in srgb,var(--dsw-alias-bg-base) 80%,transparent)}
 .la-mode-card:disabled{cursor:not-allowed;color:var(--la-muted);background:var(--la-disabled-fill)}
@@ -3878,7 +3847,6 @@
 .la-visual-item{margin-top:8px;padding-bottom:4px}
 .la-visual-caption{display:grid;align-items:center;gap:10px;grid-template-columns:56px minmax(0,1fr)}
 .la-visual-caption .la-photo{height:56px}
-@media(max-width:560px){.la-steps ol{grid-template-columns:1fr}}
 .la-inline-hint{display:flex;align-items:flex-start;gap:6px;font-size:12px;line-height:1.6;color:var(--la-muted);margin:10px 0 0}
 .la-inline-hint .la-icon{flex:none;margin-top:2px}
 

@@ -756,31 +756,27 @@ test('proposal edits preview on the bridge and submit all decisions in one confi
   assert.deepEqual(mock.calls.filter(c=>c.body.action==='commit').map(c=>c.body.input),[{token:'draft',review:{updateId:'old',decisions:[{name:'新词',action:'alias_of',target:'知识管理'}]}}])
 })
 
-test('proposal renders the actual ordered steps, then commits the reviewed text-only selection',async t=>{
+test('editing text keeps legacy content readable without a diagram approval option',async t=>{
   const item={kind:'steps',id:'steps',title:'导出前检查',steps:['核实单位','导出模型','复查尺寸']}
   const after={name:'笔记',summary:'核对导出尺寸',library:'ideas',visuals:{items:[item]}}
-  const p={token:'steps',op:'create',after,hasDiagramRequest:true,diagramIncluded:true,expiresAt:new Date(Date.now()+600000).toISOString()}
-  const {mock,rt}=await bootReady(({action,input})=>{
+  const p={token:'edit',op:'update',before:{...after,summary:'旧摘要'},after,expiresAt:new Date(Date.now()+600000).toISOString()}
+  const {mock,rt}=await bootReady(({action})=>{
     if(action==='catalog')return {ok:true,result:readyCatalog({pending:[p]})}
     if(action==='search')return {ok:true,result:{items:[],total:0}}
-    if(action==='preview')return {ok:true,result:{...p,after:{...after,visuals:undefined},diagramIncluded:input.review.includeDiagram}}
-    if(action==='commit')return {ok:true,result:{id:'created',indexed:true,diagramSaved:false}}
+    if(action==='commit')return {ok:true,result:{id:'edited',indexed:true}}
     throw Error(action)
   },makeHost())
   t.after(()=>{rt.dispose();mock.restore()})
   findHost(rt.node,n=>n.props.id==='la-tab-proposals').props.onClick();rt.flush()
   findHost(rt.node,n=>n.props.className?.includes('la-proposal-card')).props.onClick();rt.flush()
-  assert.match(textOf(rt.node),/Agent 步骤示意图/)
+  assert.match(textOf(rt.node),/历史配图/)
+  assert.doesNotMatch(textOf(rt.node),/步骤图|步骤示意图/)
   assert.deepEqual(findAll(rt.node,n=>n.type==='li').map(n=>textOf(n)),item.steps)
-  const checkbox=()=>findHost(rt.node,n=>n.props.type==='checkbox')
-  assert.equal(checkbox().props.checked,true)
-  checkbox().props.onChange({target:{checked:false}});await settle(rt)
-  assert.equal(checkbox().props.checked,false)
-  assert.doesNotMatch(textOf(rt.node),/核实单位/)
+  assert.equal(findHost(rt.node,n=>n.props.type==='checkbox'),null)
   assert.match(textOf(rt.node),/核对导出尺寸/)
   findButton(rt.node,'确认提交').props.onClick();await settle(rt)
   assert.deepEqual(mock.calls.filter(x=>['preview','commit'].includes(x.body.action)).map(x=>x.body.input),
-    Array(2).fill({token:'steps',review:{includeDiagram:false}}))
+    [{token:'edit'}])
 })
 
 test('asset cards: healthy assets and rows without a health status show no warning', async t => {
@@ -1020,11 +1016,8 @@ test('rules tab: shows classification and merged policies, then edits global rul
   mode().props.onChange({ target: { value: 'active' } })
   rt.flush()
   assert.match(hint(), /不经过收集箱.*疑似重复.*日志 ZIP/)
-  const visuals = () => findHost(rt.node, n => n.props.id === 'la-visual-mode')
-  assert.equal(visuals().props.value, 'off', 'legacy settings stay opt-in')
-  visuals().props.onChange({ target: { value: 'manual' } })
-  rt.flush()
-  assert.equal(visuals().props.value, 'manual')
+  assert.equal(findHost(rt.node, n => n.props.id === 'la-visual-mode'), null)
+  assert.doesNotMatch(textOf(rt.node), /Agent 步骤图/)
 
   findHost(rt.node, n => n.props.id === 'la-r-instructions').props.onChange({ target: { value: '新的全局说明' } })
   rt.flush()
@@ -1067,7 +1060,6 @@ test('rules tab: shows classification and merged policies, then edits global rul
       tagPolicy: { visibility: 'strict_per_library', allowCandidateTags: true },
       dedup: { enabled: true },
       agentCreateMode: 'active',
-      visualMode: 'manual',
     },
   })
   for (const key of ['name', 'permissions', 'level', 'id']) assert.equal(Object.prototype.hasOwnProperty.call(configured[0].global, key), false, key)
@@ -1121,7 +1113,7 @@ test('library rule editor: adopts recommended guidance and sends only library ru
   assert.match(textOf(rt.node), /推荐的新说明/)
   assert.equal(findHost(rt.node, n => n.props.id === 'la-r-visibility'), null, 'library rules do not edit global vocabulary visibility')
   assert.equal(findHost(rt.node, n => n.props.id === 'la-library-name'), null, 'rule editor does not rename libraries')
-  assert.equal(findHost(rt.node, n => n.props.id === 'la-visual-mode').props.value, 'inherit')
+  assert.equal(findHost(rt.node, n => n.props.id === 'la-visual-mode'), null)
 
   const initialChecks = findAll(rt.node, n => n.kind === 'host' && n.type === 'input' && n.props.type === 'checkbox')
   assert.deepEqual(initialChecks.map(n => n.props.checked), [false, false, false, false, true], 'library required fields start from its own list')
@@ -1146,7 +1138,6 @@ test('library rule editor: adopts recommended guidance and sends only library ru
     configVersion: 2,
     library: {
       id: 'insights', instructions: '推荐的新说明', required: ['summary', 'notes'],
-      visualMode: null,
       dimensions: ['d1', 'd2'], seeds: ['s1', 's2'],
       tagPolicy: { allowCandidateTags: true }, dedup: { enabled: null },
     },

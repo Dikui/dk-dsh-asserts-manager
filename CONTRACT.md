@@ -14,8 +14,8 @@
 - `load` 校验描述文件；`publish` 无版本时仅新建，有版本时更新元数据及配图（经验库无证据草稿转正时可一次性附加受限日志 ZIP）；新建可携带经用户预览的单个正文文件及其 SHA-256。原始 ZIP 由 `inspectEvidence` 检查目录。`readEntry` 只读显式入口。`atomicConfig` 以 null 表示仅首次创建，否则须匹配配置原始字节 SHA-256。`readPending`/`savePending` 将待确认提案持久化到 `.system/pending.json`。
 
 ## 配图
-- 全局和库规则 `visualMode` 取 `off/manual/smart`，库传 `null` 恢复继承。新根默认 `smart`，旧配置缺省 `off`。Agent 按 `catalog.libraries[].visualPolicy` 决定是否传顶层 `diagram:{kind:'steps',title,steps}`，仅限新建或独立的版本化更新。标题 ≤40 字，3–6 步，每步 ≤24 字；模板、来源和 ID 由插件管理。单项至多一张步骤图；`manual` 带图必审，`off` 拒收，`smart` 只允许新建时自动判断。
-- 新建审批可用 `review.includeDiagram:false` 去图，切换禁图库自动去图，`updateId` 保留目标原图和封面。回执 `diagramSaved` 仅表示本次请求的步骤数据是否保存。Agent `read` 只补充 `hasDiagram`，不返回 `visuals`。用户 `search` 返回 `cover:{id,kind,count}` 而非完整清单。
+- Agent 不提交配图，`read` 不返回 `visuals`。用户 `search` 返回 `cover:{id,kind,count}` 而非完整清单。重复项选择 `updateId` 时保留目标原图和封面。
+- 兼容旧数据：读取配置时忽略 `visualMode`，下次保存规则时移除。已保存的 `kind:steps` 条目按历史配图展示，不能新建或改写内容。旧版带自动配图的新建提案仅保留文字待审，单独补图的提案失效。
 - owner 通过 `application/octet-stream` 和 `x-local-assets-upload:image` 上传，沿用同源与请求标记。`imagesEnabled` 表示解码能力。仅接受静态 PNG/JPEG/WebP，单张 ≤8 MiB、≤1600 万像素，单项 ≤8 张、≤32 MiB。校正方向、去元数据后暂存于 `.system/image-uploads/`，返回图片描述；`id` 作为 `uploadId` 使用，未绑定时有效 30 分钟，可用 `discardImage` 释放。绑定后随提案保留，确认、放弃或失效时清理。
 - owner `plan` 顶层 `visuals:{items,coverId?}` 为完整有序替换，条目只接受本资产 `{id}` 或 `{uploadId}`，图片另可传 `caption`。空列表移除配图，省略整个字段表示不修改。托管图片存 `images/<id>.<format>`，先落文件后替换清单，更新中断后按 `.system/image-transaction.json` 与现存清单核对，只有未引用且摘要匹配的文件可回收。
 - `image` 使用 `{id,imageId}`、`{token,imageId}` 或 `{uploadId,thumbnail:true}`，不接受路径。前两者传 `thumbnail:true` 获取最长边 192 像素的 WebP，否则返回处理后的展示图。成功返回 `no-store` 二进制；即使命中内存缓存也复核源文件及摘要。`intake` 不读取配图。

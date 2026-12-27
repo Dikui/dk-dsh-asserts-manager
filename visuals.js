@@ -1,39 +1,20 @@
-import {randomUUID} from 'node:crypto'
-
-export const visualModes = ['off', 'manual', 'smart']
 export const imageLimit = 8 * 1024 ** 2
 export const pixelLimit = 16_000_000
 export const validId = id => typeof id === 'string' && /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(id)
 export const photos = meta => meta?.visuals?.items.filter(x => x.kind === 'image') ?? []
-export const diagramOf = meta => meta?.visuals?.items.find(x => x.kind === 'steps')
 export function coverOf(meta) {
-  return meta.visuals?.items.find(x => x.id === meta.visuals.coverId) ?? photos(meta)[0] ?? diagramOf(meta)
-}
-export function visualPolicy(mode = 'off') {
-  return {mode, kinds: mode === 'off' ? [] : ['steps'], maxDiagrams: mode === 'off' ? 0 : 1,
-    minSteps: 3, maxSteps: 6, maxTitle: 40, maxStep: 24}
+  return meta.visuals?.items.find(x => x.id === meta.visuals.coverId) ?? photos(meta)[0] ?? meta.visuals?.items[0]
 }
 
 function check(ok, message = '配图格式无效') { if (!ok) throw Error(message) }
 function keys(value, allowed) {
   check(value && typeof value === 'object' && !Array.isArray(value) && Object.keys(value).every(k => allowed.includes(k)), '配图含未知字段或格式无效')
 }
-function label(value, limit) {
+// Old manifests can still contain one read-only text item alongside user images.
+function validateLegacyLabel(value, limit) {
   check(typeof value === 'string' && value.trim() && [...value].length <= limit &&
     !/[<>`\p{Cc}\p{Cf}]|(?:https?|data|file|javascript|blob|mailto|ftp):|\/\/|www\.|\[[^\]]*\]\(|base64|^[a-z0-9+/]{24,}={0,2}$/iu.test(value.normalize('NFKC')),
-  `步骤图只接受非空纯文本（最多 ${limit} 字），请移除链接、标记或编码数据`)
-  return value.trim()
-}
-function steps({kind, title, steps}) {
-  check(kind === 'steps' && Array.isArray(steps) && steps.length >= 3 && steps.length <= 6, '步骤图须包含 3–6 步')
-  return {kind, title: label(title, 40), steps: Array.from(steps, s => label(s, 24))}
-}
-export function addDiagram(meta, input) {
-  keys(input, ['kind','title','steps'])
-  const previous = diagramOf(meta)
-  const item = {...steps(input), id: previous?.id ?? randomUUID(), source: 'agent', template: 1}
-  const items = meta.visuals?.items ?? []
-  meta.visuals = {...meta.visuals, items: previous ? items.map(x => x === previous ? item : x) : [...items, item]}
+  `历史配图文本无效（最多 ${limit} 字）`)
 }
 export function validateVisuals(meta) {
   if (!Object.hasOwn(meta, 'visuals')) return
@@ -41,14 +22,16 @@ export function validateVisuals(meta) {
   keys(v, ['items', 'coverId'])
   check(Array.isArray(v.items) && v.items.length > 0 && v.items.length <= 9)
   const ids = new Set()
-  let count = 0, total = 0, diagrams = 0
+  let count = 0, total = 0, legacyCount = 0
   for (const item of v.items) {
     check(validId(item?.id) && !ids.has(item.id), '配图 ID 无效或重复')
     ids.add(item.id)
     if (item.kind === 'steps') {
       keys(item, ['kind','title','steps','id','source','template'])
-      check(++diagrams === 1 && item.source === 'agent' && item.template === 1)
-      steps(item)
+      check(++legacyCount === 1 && item.source === 'agent' && item.template === 1)
+      check(Array.isArray(item.steps) && item.steps.length >= 3 && item.steps.length <= 6)
+      validateLegacyLabel(item.title, 40)
+      for (const step of item.steps) validateLegacyLabel(step, 24)
     } else {
       keys(item, ['kind','id','source','caption','format','width','height','sha256','size'])
       check(meta.storage.mode === 'managed' && item.kind === 'image' && item.source === 'user')
@@ -78,7 +61,7 @@ export async function editVisuals(meta, edit, resolveUpload) {
     } else item = meta.visuals?.items.find(x => x.id === ref.id)
     check(item, '配图不属于该资产')
     if (ref.caption !== undefined) {
-      check(item.kind === 'image', '步骤图不支持图注')
+      check(item.kind === 'image', '只有图片支持图注')
       item = {...item, caption: ref.caption}
     }
     items.push(item)

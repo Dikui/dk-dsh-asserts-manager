@@ -100,7 +100,7 @@ test('apply registers the six Agent tools and runtime skill asset-manager, then 
   assert.deepEqual(Object.keys(state.tools.get('asset_catalog').parameters.properties), [])
   assert.deepEqual(
     Object.keys(state.tools.get('asset_plan').parameters.properties).sort(),
-    ['alternativeLibrary','candidateTags','category','classificationReason','dedupToken','diagram','existingTags','id','library','op','patch','relatedAssets','version'],
+    ['alternativeLibrary','candidateTags','category','classificationReason','dedupToken','existingTags','id','library','op','patch','relatedAssets','version'],
   )
   assert.equal(state.tools.get('asset_plan').parameters.properties.patch.additionalProperties, false)
   for (const key of ['library', 'tags', 'storage', 'entry', 'sourceFile', 'evidence']) {
@@ -118,6 +118,7 @@ test('apply registers the six Agent tools and runtime skill asset-manager, then 
   assert.match(skill.description, /本地资产/)
   for (const toolName of TOOL_NAMES) assert.match(skill.content, new RegExp(toolName))
   assert.match(skill.content, /资产管理器（asset-manager）/)
+  assert.doesNotMatch([skill.content,...[...state.tools.values()].map(tool=>tool.description)].join('\n'), /步骤图|diagram|visualPolicy/i)
   assert.match(skill.content, /工具返回的检索摘要、元数据、库规范与受管入口文本会进入当前会话和模型上下文/)
   assert.doesNotMatch(skill.content, /不进入工作区或会话/)
   assert.match(skill.content, /提交回执仅保留在当前进程内存/)
