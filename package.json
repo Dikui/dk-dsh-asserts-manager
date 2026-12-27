@@ -1,6 +1,6 @@
 {
   "name": "dsh-local-assets",
-  "version": "0.0.23",
+  "version": "0.0.24",
   "private": true,
   "type": "module",
   "engines": {
@@ -22,7 +22,8 @@
   ],
   "scripts": {
     "check": "node --check client.js && node --input-type=module -e \"import 'dsh-local-assets'\"",
-    "test": "node --test test/*.test.js"
+    "test": "node --test test/*.test.js",
+    "test:pack": "node test/pack.mjs"
   },
   "dsh": {
     "bundle": {
@@ -41,6 +42,6 @@
     "yaml": "^2.9.1"
   },
   "optionalDependencies": {
-    "sharp": "^0.34.5"
+    "sharp": "0.35.6"
   }
 }
