@@ -86,7 +86,8 @@ function response() {
       return this
     },
     end(chunk) {
-      if (chunk !== undefined && chunk !== null) this.body += String(chunk)
+      if (Buffer.isBuffer(chunk)) this.body = chunk
+      else if (chunk !== undefined && chunk !== null) this.body += String(chunk)
       this.writableEnded = true
       return this
     },

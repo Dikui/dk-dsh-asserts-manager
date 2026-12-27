@@ -54,7 +54,7 @@ export function policy(global,usedTagCount) {
       effectiveMax:global.tagPolicy.allowCandidateTags?(usedTagCount<30?4:2):0,
       naming:'2～6 字名词或专名，不用动宾短语或句子；预计覆盖 ≥3 条才新建。通用缩写用英文 AI、LLM、CLI、Prompt，概念用中文。'}}
 }
-export function upgrade(c={schema_version:1,global:{instructions:'',required:[]},libraries:[]}) {
+export function upgrade(c={schema_version:1,global:{instructions:'',required:[],visualMode:'smart'},libraries:[]}) {
   const g=c.global
   g.tagPolicy ??= {}
   g.tagPolicy.allowCandidateTags ??= true

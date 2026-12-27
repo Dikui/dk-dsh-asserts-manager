@@ -8,10 +8,17 @@
 - Agent 正式直写和用户发起的文本整理（`upload`）均要求跨库查重令牌和五要素，正常返回 `{committed:true,receipt,...}`，疑似重复返回带 token 的待确认提案。附文件的自动入库重复项可选择只更新旧描述，保留原附件。手动操作和 `upload` 不受 Agent 策略影响。
 
 ## 分工
-- Host 注册 `asset-manager` 和六个 `asset_*` 工具（`asset_catalog`、`asset_tags`、`asset_search`、`asset_read`、`asset_plan`、`asset_receipt`）。用户入口是 DSH owner 的同源 POST `/local-assets/api/dispatch`，仅接收 `{action,input}`，不从客户端输入获取 actor。Web 复用 DSH 身份，允许远程浏览器，Origin 必须匹配服务协议、请求 Host 和监听端口；Desktop 代理仍限本机。资产路径始终位于 DSH 主机。返回 `{ok:true,result}` 或 `{ok:false,error:{code,message}}`。
+- Host 注册 `asset-manager` 和六个 `asset_*` 工具（`asset_catalog`、`asset_tags`、`asset_search`、`asset_read`、`asset_plan`、`asset_receipt`）。用户入口是 DSH owner 的同源 POST `/local-assets/api/dispatch`，除图片上传外接收 `{action,input}`（上限 2 MiB），不从客户端输入获取 actor。Web 复用 DSH 身份，允许远程浏览器，Origin 必须匹配服务协议、请求 Host 和监听端口；Desktop 代理仍限本机。资产路径始终位于 DSH 主机。除成功取图外返回 `{ok:true,result}` 或 `{ok:false,error:{code,message}}`。
 - `createService({root,bindings={}})` 创建串行 `dispatch(action,input={},actor='agent')`。`dispatch.close()` 卸载时关闭索引并清理内存态。忽略旧主机授权，迁移时移除规则中的 level 和 permissions。正式资产按全局和各库 required 并集校验，经验库另需原件。
 - `Catalog` 从库 ID 数组重建 SQLite（schema v4），按 ID 定位或按条件分页；重复 ID 不参与发现。资产行是 `{meta,rel,version,health}`，rel 为相对根目录的 POSIX 路径。版本取原始 YAML 字节 SHA-256，不是内容或资产身份。
-- `load` 校验描述文件；`publish` 无版本时仅新建，有版本时仅更新元数据（经验库无证据草稿转正时例外，可一次性附加受限日志 ZIP）；新建可携带经用户预览的单个文件及其 SHA-256。原始 ZIP 由 `inspectEvidence` 检查目录。`readEntry` 只读显式入口。`atomicConfig` 以 null 表示仅首次创建，否则须匹配配置原始字节 SHA-256。`readPending`/`savePending` 将待确认提案持久化到 `.system/pending.json`。
+- `load` 校验描述文件；`publish` 无版本时仅新建，有版本时更新元数据及配图（经验库无证据草稿转正时可一次性附加受限日志 ZIP）；新建可携带经用户预览的单个正文文件及其 SHA-256。原始 ZIP 由 `inspectEvidence` 检查目录。`readEntry` 只读显式入口。`atomicConfig` 以 null 表示仅首次创建，否则须匹配配置原始字节 SHA-256。`readPending`/`savePending` 将待确认提案持久化到 `.system/pending.json`。
+
+## 配图
+- 全局和库规则 `visualMode` 取 `off/manual/smart`，库传 `null` 恢复继承。新根默认 `smart`，旧配置缺省 `off`。Agent 按 `catalog.libraries[].visualPolicy` 决定是否传顶层 `diagram:{kind:'steps',title,steps}`，仅限新建或独立的版本化更新。标题 ≤40 字，3–6 步，每步 ≤24 字；模板、来源和 ID 由插件管理。单项至多一张步骤图；`manual` 带图必审，`off` 拒收，`smart` 只允许新建时自动判断。
+- 新建审批可用 `review.includeDiagram:false` 去图，切换禁图库自动去图，`updateId` 保留目标原图和封面。回执 `diagramSaved` 仅表示本次请求的步骤数据是否保存。Agent `read` 只补充 `hasDiagram`，不返回 `visuals`。用户 `search` 返回 `cover:{id,kind,count}` 而非完整清单。
+- owner 通过 `application/octet-stream` 和 `x-local-assets-upload:image` 上传，沿用同源与请求标记。`imagesEnabled` 表示解码能力。仅接受静态 PNG/JPEG/WebP，单张 ≤8 MiB、≤1600 万像素，单项 ≤8 张、≤32 MiB。校正方向、去元数据后暂存于 `.system/image-uploads/`，返回图片描述；`id` 作为 `uploadId` 使用，未绑定时有效 30 分钟，可用 `discardImage` 释放。绑定后随提案保留，确认、放弃或失效时清理。
+- owner `plan` 顶层 `visuals:{items,coverId?}` 为完整有序替换，条目只接受本资产 `{id}` 或 `{uploadId}`，图片另可传 `caption`。空列表移除配图，省略整个字段表示不修改。托管图片存 `images/<id>.<format>`，先落文件后替换清单，更新中断后按 `.system/image-transaction.json` 与现存清单核对，只有未引用且摘要匹配的文件可回收。
+- `image` 使用 `{id,imageId}`、`{token,imageId}` 或 `{uploadId,thumbnail:true}`，不接受路径。前两者传 `thumbnail:true` 获取最长边 192 像素的 WebP，否则返回处理后的展示图。成功返回 `no-store` 二进制；即使命中内存缓存也复核源文件及摘要。`intake` 不读取配图。
 
 ## 操作
 - `catalog`：用户获取全局规则、各库及其规则和 `configVersion`、`bindingKeys`、`issues`、`pending`；Agent 获取新建策略 `global.agentCreateMode`、分类建议和合并后的库规则（单库 `tagPolicy.allowCandidateTags` 与 `dedup.enabled` 设为布尔值时覆盖全局，未设置时继承全局）。正式直写时 Agent 看到的各库新建要求始终为五要素和开启查重，不改写原规则。

@@ -3,6 +3,9 @@ import {basename,join,isAbsolute,resolve,parse} from 'node:path'
 import {constants as fs} from 'node:fs'
 import {lstat,realpath,mkdir,open,readdir} from 'node:fs/promises'
 import {Catalog} from './catalog.js'
+import {visualModes,visualPolicy,addDiagram,diagramOf,coverOf,editVisuals,validateVisuals,photos,validId} from './visuals.js'
+import {imagesEnabled,processImage,renderImage} from './images.js'
+import {stageImage,discardImages,pruneImages,recoverImages,imageBytes} from './store.js'
 import {load,publishWithTags,atomicConfig,readEntry,serializeRoot,readTags,saveTags,readPending,savePending} from './store.js'
 import {agentCreateMode,createModes,fields,builtinIds,catalogLibrary,policy,presets,upgrade} from './rules.js'
 import {initialize,lookup,canonical,visible,queryTags,normalizePlan,resolveTags,stats,key,manage} from './tags.js'
@@ -12,7 +15,7 @@ const digest=b=>createHash('sha256').update(b).digest('hex')
 const check=(ok,msg='参数不合法')=>{if(!ok) throw Error(msg)}
 const slug=s=>typeof s==='string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(s) && s.length<=80
 const text=(s,n=4096)=>typeof s==='string' && s.length<=n && !s.includes('\0')
-const ruleKeys=['instructions','required','dimensions','seeds','tagPolicy','dedup']
+const ruleKeys=['instructions','required','dimensions','seeds','tagPolicy','dedup','visualMode']
 const globalRuleKeys=[...ruleKeys,'allowAgentDirectInbox','agentCreateMode']
 const readOnlyGlobalKeys=new Set(['requireUserConfirmation','allowAgentDirectCommit','decisionTree','boundaries'])
 function validateRule(r,library=false){
@@ -20,12 +23,14 @@ function validateRule(r,library=false){
   for(const k of ['dimensions','seeds'])if(r[k]!==undefined)check(Array.isArray(r[k])&&r[k].length<=64&&r[k].every(v=>text(v,80)&&v.trim()),'标签推荐配置无效')
   if(!library && r.allowAgentDirectInbox!==undefined)check(typeof r.allowAgentDirectInbox==='boolean','收集箱直写策略无效')
   if(r.agentCreateMode!==undefined)check(!library&&createModes.includes(r.agentCreateMode),'Agent 新建资产写入策略无效')
+  if(r.visualMode!==undefined)check(visualModes.includes(r.visualMode),'配图策略无效')
   if(library)for(const v of [r.tagPolicy?.allowCandidateTags,r.dedup?.enabled])check(v===undefined||v===null||typeof v==='boolean','库开关无效')
   if(library) check(slug(r.id) && text(r.name,100) && r.name.trim(),'库标识或名称不正确')
 }
 function normalizeRule(r,library=false){
   validateRule(r,library)
   return {...(library?{id:r.id,name:r.name}:{}),instructions:r.instructions,required:[...new Set(r.required)],
+    ...(r.visualMode?{visualMode:r.visualMode}:{}),
     ...Object.fromEntries(['dimensions','seeds'].filter(k=>r[k]!==undefined).map(k=>[k,[...new Set(r[k].map(v=>v.trim()))]])),
     ...(library&&typeof r.tagPolicy?.allowCandidateTags==='boolean'?{tagPolicy:{allowCandidateTags:r.tagPolicy.allowCandidateTags}}:{}),
     ...(library&&typeof r.dedup?.enabled==='boolean'?{dedup:{enabled:r.dedup.enabled}}:{})}
@@ -37,6 +42,7 @@ function globalRule(base,patch){
   check(globalRuleKeys.some(k=>Object.hasOwn(patch,k)),'规范格式不正确')
   const merged={...base}
   for(const k of ['instructions','required','dimensions','seeds'])if(Object.hasOwn(patch,k))merged[k]=patch[k]
+  if(Object.hasOwn(patch,'visualMode'))merged.visualMode=patch.visualMode
   const normalized=normalizeRule(merged)
   const tagPolicy={...base.tagPolicy}, dedup={...base.dedup}
   if(Object.hasOwn(patch,'allowAgentDirectInbox'))check(typeof patch.allowAgentDirectInbox==='boolean','收集箱直写策略无效')
@@ -87,7 +93,9 @@ function libraryRule(base,patch){
     if(Object.keys(dedup).length)merged.dedup=dedup
     else delete merged.dedup
   }
+  if(Object.hasOwn(patch,'visualMode'))merged.visualMode=patch.visualMode===null?undefined:patch.visualMode
   const next={...base,...normalizeRule(merged,true)}
+  if(!merged.visualMode)delete next.visualMode
   if(typeof merged.tagPolicy?.allowCandidateTags!=='boolean')delete next.tagPolicy
   if(typeof merged.dedup?.enabled!=='boolean')delete next.dedup
   return next
@@ -166,9 +174,25 @@ function ownerView(p,state){
 
 export function createService({root,bindings={}}={}){
   let catalog, issues=[], indexedRevision, pendingLoaded=false, queue=Promise.resolve()
-  const pending=new Map(), receipts=new Map(), searches=new Map()
+  const pending=new Map(), receipts=new Map(), searches=new Map(), drafts=new Map()
+  let bound=new Set()
+  const pendingIds=()=>new Set([...pending.values()].flatMap(p=>p.uploadIds??[]))
   async function persistPending(){
     await savePending(root,[...pending.values()])
+    const keep=pendingIds()
+    await discardImages(root,[...bound].filter(id=>!keep.has(id))).catch(()=>{})
+    bound=keep
+  }
+  function draft(id){
+    const d=drafts.get(id)
+    check(d&&d.expires>Date.now(),'临时图片已过期或已提交，请重新选择')
+    return d.item
+  }
+  async function verifyUploads(p){
+    for(const id of p.uploadIds??[]){
+      const item=photos(p.view.after).find(x=>x.id===id)
+      await imageBytes(root,item)
+    }
   }
   async function refresh(c,revision){
     indexedRevision=undefined
@@ -202,8 +226,8 @@ export function createService({root,bindings={}}={}){
       }
     }
     if(!pendingLoaded){
-      pendingLoaded=true
       const saved=await readPending(root)
+      bound=new Set(saved.flatMap(p=>p?.uploadIds??[]))
       let pruned=false
       for(const p of saved){
         if(p&&p.view&&typeof p.view.token==='string'&&p.revision===revision&&Date.parse(p.view.expiresAt)>Date.now()){
@@ -211,18 +235,58 @@ export function createService({root,bindings={}}={}){
         }else pruned=true
       }
       if(pruned)await persistPending()
+      pendingLoaded=true
     }
     const effective=c.libraries.map(l=>{
       const union=k=>[...new Set([...(c.global[k]??[]),...(l[k]??[])])]
-      return {...l,required:union('required'),dimensions:union('dimensions'),seeds:union('seeds'),
+      return {...l,visualPolicy:visualPolicy(l.visualMode??c.global.visualMode),required:union('required'),dimensions:union('dimensions'),seeds:union('seeds'),
         tagPolicy:{allowCandidateTags:typeof l.tagPolicy?.allowCandidateTags==='boolean'?l.tagPolicy.allowCandidateTags:c.global.tagPolicy.allowCandidateTags},
         dedup:{enabled:typeof l.dedup?.enabled==='boolean'?l.dedup.enabled:c.global.dedup.enabled}}
     })
     const ids=effective.map(l=>l.id)
     const requireLibrary=id=>{const l=effective.find(x=>x.id===id);check(l,'资产不可用');return l}
     let expiredAny=false
-    for(const [token,p] of pending)if(Date.parse(p.view.expiresAt)<=Date.now()){pending.delete(token);expiredAny=true}
+    for(const [token,p] of pending)if(p.revision!==revision||Date.parse(p.view.expiresAt)<=Date.now()){pending.delete(token);expiredAny=true}
     if(expiredAny)await persistPending()
+    if(user&&(action==='catalog'||action==='uploadImage')){
+      for(const [id,d] of drafts)if(d.expires<=Date.now())drafts.delete(id)
+      await pruneImages(root,new Set([...bound,...drafts.keys()])).catch(()=>{})
+    }
+    if(action==='uploadImage'){
+      check(drafts.size<32,'待提交图片过多，请先完成编辑')
+      const {item,data}=await processImage(Buffer.from(input.bytes))
+      await stageImage(root,item,data)
+      drafts.set(item.id,{item,expires:Date.now()+1800000})
+      return item
+    }
+    if(action==='discardImage'){
+      if(drafts.delete(input.uploadId))await discardImages(root,[input.uploadId])
+      return {ok:true}
+    }
+    if(action==='image'){
+      check(Object.keys(input).every(k=>['id','imageId','token','uploadId','thumbnail'].includes(k))&&
+        [input.id,input.token,input.uploadId].filter(v=>v!==undefined).length===1,'图片请求无效')
+      let item,rel
+      if(input.uploadId!==undefined){
+        check(input.thumbnail===true,'仅可预览临时缩略图')
+        item=draft(input.uploadId)
+      }else if(input.token!==undefined){
+        const p=pending.get(input.token)
+        check(p?.uploadIds?.includes(input.imageId),'提案图片不可用')
+        requireLibrary(p.view.after.library)
+        if(p.version)check((await load(root,p.view.rel)).version===p.version,'资产已被修改，version 不匹配')
+        item=photos(p.view.after).find(x=>x.id===input.imageId)
+      }else{
+        if(!catalog||indexedRevision!==revision)await refresh(c,revision)
+        const match=catalog.get(input.id);check(match,'资产不可用')
+        rel=match.rel
+        const {meta}=await load(root,rel)
+        check(meta.id===input.id,'资产不可用');requireLibrary(meta.library)
+        item=photos(meta).find(x=>x.id===input.imageId)
+      }
+      check(item&&validId(item.id),'图片不可用')
+      return renderImage(item,await imageBytes(root,item,rel),input.thumbnail===true)
+    }
     if(action==='configure'){
       check(input && typeof input==='object' && !Array.isArray(input),'配置参数无效')
       check(revision===input.configVersion,'规范已更新，请刷新')
@@ -289,18 +353,19 @@ export function createService({root,bindings={}}={}){
     const map=lookup(vocabulary), all=lookup(state.tags)
     const project=names=>canonical(names.filter(n=>user||map.has(key(n))),map)
     const usedTagCount=stats(vocabulary,catalog.search({allowedLibraries:ids}).items).filter(t=>t.count>0).length
-    const global={...c.global,...policy(c.global,usedTagCount)}
+    const global={visualMode:'off',...c.global,...policy(c.global,usedTagCount)}
     if(!user&&global.seeds)global.seeds=project(global.seeds)
     const tagVersion=digest(JSON.stringify(state))
     if(action==='catalog'){
       if(!user)return {configured:true,global,libraries:effective.map(lib=>{
         const {id,name,required,instructions,dimensions,seeds,examples,tagPolicy,dedup}=catalogLibrary(lib)
         const direct=global.agentCreateMode==='active'
-        return {id,name,required:direct?fields:required,instructions,dimensions,examples,dedup:direct?{enabled:true}:dedup,
+        return {id,name,visualPolicy:lib.visualPolicy,required:direct?fields:required,instructions,dimensions,examples,dedup:direct?{enabled:true}:dedup,
           seeds:canonical(seeds.filter(s=>map.has(key(s))),map),
           tagPolicy:{...tagPolicy,effectiveMax:policy(lib,usedTagCount).tagPolicy.effectiveMax}}
       })}
-      return {configured:true,global,libraries:c.libraries.map(catalogLibrary),
+      await recoverImages(root).catch(()=>{})
+      return {configured:true,global,libraries:c.libraries.map(catalogLibrary),imagesEnabled:await imagesEnabled(),
         recommendedInsights:presets.find(l=>l.id==='insights').instructions,
         bindingKeys:Object.keys(bindings),configVersion:revision,issues,
         tagNames:state.tags.map(t=>t.name),pending:[...pending.values()].map(p=>ownerView(p,state))}
@@ -330,7 +395,17 @@ export function createService({root,bindings={}}={}){
         return [...new Set(found.flatMap(x=>[x.name,...x.aliases,...(x.redirects??[])]).map(key))]
       }
       const result=catalog.search({q,library,groups,expand,tags:groups?undefined:tags,anyTags:tags,status,source,category,lifecycle,offset,limit:Math.min(user?100:20,Math.max(1,Number(input.limit)||20)),discoveryOnly:!user,allowedLibraries:ids})
-      if(user){for(const r of result.items)r.meta.tags=project(r.meta.tags);return result}
+      if(user){
+        for(const r of result.items){
+          r.meta.tags=project(r.meta.tags)
+          if(r.meta.visuals){
+            const {id,kind}=coverOf(r.meta)
+            r.cover={id,kind,count:r.meta.visuals.items.length}
+            delete r.meta.visuals
+          }
+        }
+        return result
+      }
       const items=[]
       for(const row of result.items){
         const {id,name,library,tags,summary,status,lifecycle}=row.meta
@@ -347,6 +422,8 @@ export function createService({root,bindings={}}={}){
       const view=ownerView(p,state), next=structuredClone(state)
       let {after,rel}=view, version=p.version
       const {targetLibrary,updateId,decisions}=input.review??{}
+      if(input.review?.includeDiagram!==undefined)check(view.hasDiagramRequest&&typeof input.review.includeDiagram==='boolean','配图选择无效')
+      if(!updateId)await verifyUploads(p)
       if(targetLibrary||updateId)check(view.op==='create'&&after.storage.mode==='managed'&&
         ((!p.attachment&&!after.entry)||(updateId&&p.upload&&!p.attachment?.evidence))&&!(targetLibrary&&updateId),'该提案不能切换目标')
       if(targetLibrary){
@@ -363,6 +440,7 @@ export function createService({root,bindings={}}={}){
         view.before=original.meta;view.op='update';rel=current.rel;version=original.version
         after=patchMeta(original.meta,changes,false);after.updated_at=view.after.updated_at
         if(p.upload)view.warnings.push('仅更新描述，保留原文件，不导入新文件。')
+        if(p.uploadIds?.length)view.warnings.push('仅更新描述，保留原有配图，不导入新图片。')
       }
       if(p.withTags){
         const names=canonical([...resolveTags(next.tags,p.view,after.library,decisions),...p.retained],lookup(next.tags))
@@ -370,15 +448,30 @@ export function createService({root,bindings={}}={}){
         check(after.tags.length<=64,'标签超过 64 个')
       }
       const dest=requireLibrary(after.library)
-      if(version)check(catalog.get(after.id)?.rel===rel,'资产已移动或冲突')
+      if(view.hasDiagramRequest){
+        const blocked=dest.visualPolicy.mode==='off'
+        view.diagramBlocked=!!updateId||blocked
+        view.diagramIncluded=!updateId&&!blocked&&input.review?.includeDiagram!==false
+        if(!view.diagramIncluded){
+          if(view.before?.visuals)after.visuals=view.before.visuals
+          else delete after.visuals
+          if(updateId||blocked)view.warnings.push(updateId?'仅更新描述，保留原有配图。':'目标库关闭了 Agent 配图，本次不添加示意图。')
+        }
+      }
+      if(version){
+        check(catalog.get(after.id)?.rel===rel,'资产已移动或冲突')
+        check((await load(root,rel)).version===version,'资产已被修改，version 不匹配')
+      }
       else check(!catalog.get(after.id),'资产 ID 已存在')
+      validateVisuals(after)
       if(action==='preview')return {...view,after,rel}
+      check(!view.hasDiagramRequest||view.op!=='update'||updateId||view.diagramIncluded,'仅补图提案请确认或放弃')
       required(after,dest,p.attachment?.evidence)
       const {revision:latest}=await readConfig(root);check(latest===revision,'规范已更新')
       await publishWithTags(root,{rel,meta:after,version,attachment:updateId?undefined:p.attachment},state,next)
       pending.delete(input.token)
       await persistPending().catch(()=>{})
-      const result={id:after.id,rel,indexed:false}
+      const result={id:after.id,rel,indexed:false,...(view.hasDiagramRequest?{diagramSaved:view.diagramIncluded}:{})}
       receipts.set(input.token,{library:after.library,result});if(receipts.size>256)receipts.delete(receipts.keys().next().value)
       try{await refresh(c,revision);result.indexed=catalog.get(after.id)?.rel===rel}catch{indexedRevision=undefined}
       return result
@@ -397,7 +490,7 @@ export function createService({root,bindings={}}={}){
     if(action==='read'){
       row.meta.tags=project(row.meta.tags)
       if(input.content){check(!row.meta.evidence && !row.rel.startsWith('experience/') && (user||row.meta.storage.mode==='managed'),'原件或外部内容不可通过此入口读取');row.text=await readEntry(root,row,bindings)}
-      if(!user){delete row.rel;delete row.meta.evidence;delete row.meta.storage}
+      if(!user){row.hasDiagram=!!diagramOf(row.meta);delete row.meta.visuals;delete row.rel;delete row.meta.evidence;delete row.meta.storage}
       return row
     }
     check(action==='plan'&&['create','update','archive','restore','promote'].includes(input.op),'操作无效')
@@ -436,6 +529,21 @@ export function createService({root,bindings={}}={}){
     if(input.op==='promote')check(base.lifecycle==='inbox','仅收集箱可正式入库')
     if(input.op==='restore')check(base.lifecycle==='archived','只能恢复已归档资产')
     const after=patchMeta(base,patch,create);after.updated_at=now
+    let uploadIds=[]
+    if(input.visuals!==undefined){
+      check(user&&(create||input.op==='update'),'仅用户新建或编辑时可管理配图')
+      uploadIds=await editVisuals(after,input.visuals,async id=>{
+        const item=draft(id);await imageBytes(root,item);return item
+      })
+    }
+    const hasDiagramRequest=input.diagram!==undefined
+    if(hasDiagramRequest){
+      check(actor==='agent'&&(create||input.op==='update'),'仅 Agent 新建或更新可提交步骤图')
+      check(lib.visualPolicy.mode!=='off','目标库关闭了 Agent 配图')
+      check(create||(!Object.keys(patch).length&&!withTags),'补图或替换步骤图请单独提交更新提案')
+      addDiagram(after,input.diagram)
+    }
+    validateVisuals(after)
     if(!user && create)check(after.storage.mode==='managed' && !after.entry,'Agent 仅能新建描述')
     if(input.op==='archive')after.lifecycle='archived'
     if(input.op==='restore')after.lifecycle='inbox'
@@ -449,6 +557,7 @@ export function createService({root,bindings={}}={}){
     const category=input.category||'';check(!category||(text(category,256)&&category.split('/').every(slug)),'分类目录格式不正确')
     const rel=create?[lib.id,category,id].filter(Boolean).join('/'):row.rel
     const warnings=[]
+    if(!create&&diagramOf(base)&&['summary','notes'].some(k=>after[k]!==base[k]))warnings.push('内容有变更，请核对配图。')
     let attachment
     if(input.sourceFile){
       check(after.storage.mode==='managed','外部引用不可附加导入文件')
@@ -479,7 +588,8 @@ export function createService({root,bindings={}}={}){
     const nonce=randomUUID()
     const view={token:nonce,op:input.op,before:row?.meta??null,after,rel,warnings,expiresAt:new Date(Date.now()+PROPOSAL_TTL_MS).toISOString(),
       ...(attachment?{sourceFile:attachment.source,sourceDigest:attachment.digest}:{}),...normalized,classificationReason,relatedAssets:similar,...(alternativeLibrary?{alternativeLibrary}:{})}
-    if((intake&&!similar.length)||mode==='inbox'){
+    if(hasDiagramRequest)Object.assign(view,{hasDiagramRequest:true,diagramIncluded:true})
+    if(((intake&&!similar.length)||mode==='inbox')&&!(hasDiagramRequest&&(lib.visualPolicy.mode==='manual'||similar.length))){
       const next=structuredClone(state)
       const names=canonical([...resolveTags(next.tags,view,after.library,[]),...retained],lookup(next.tags))
       after.tags=names
@@ -487,7 +597,7 @@ export function createService({root,bindings={}}={}){
       required(after,lib,undefined)
       const {revision:latest}=await readConfig(root);check(latest===revision,'规范已更新')
       await publishWithTags(root,{rel,meta:after,version:undefined,attachment},state,next)
-      const result={id:after.id,rel,indexed:false}
+      const result={id:after.id,rel,indexed:false,...(hasDiagramRequest?{diagramSaved:true}:{})}
       receipts.set(view.token,{library:after.library,result});if(receipts.size>256)receipts.delete(receipts.keys().next().value)
       try{await refresh(c,revision);result.indexed=catalog.get(after.id)?.rel===rel}catch{indexedRevision=undefined}
       if(dedup)searches.delete(input.dedupToken)
@@ -497,8 +607,10 @@ export function createService({root,bindings={}}={}){
     const sessionId=!user&&typeof execMeta?.sessionId==='string'&&execMeta.sessionId.trim()?execMeta.sessionId.trim():undefined
     const parentSessionId=!user&&typeof execMeta?.parentSessionId==='string'&&execMeta.parentSessionId.trim()?execMeta.parentSessionId.trim():undefined
     const proposal={view,revision,attachment,version:row?.version,patch,withTags,agent:!user,retained,upload,...(sessionId?{sessionId}:{}),...(parentSessionId?{parentSessionId}:{})}
+    if(uploadIds.length)proposal.uploadIds=uploadIds
     pending.set(view.token,proposal)
-    await persistPending()
+    try{await persistPending()}catch(e){pending.delete(view.token);throw e}
+    for(const id of uploadIds)drafts.delete(id)
     if(dedup)searches.delete(input.dedupToken)
     if(upload)return {...ownerView(proposal,state),committed:false}
     if(user)return ownerView(proposal,state)
@@ -510,6 +622,10 @@ export function createService({root,bindings={}}={}){
     const task=queue.then(()=>serializeRoot(root,()=>run(action,args,actor,meta))).then(v=>structuredClone(v))
     queue=task.catch(()=>{});return task
   }
-  dispatch.close=()=>queue.then(()=>{catalog?.close();catalog=undefined;indexedRevision=undefined;pending.clear();receipts.clear();searches.clear()})
+  dispatch.close=()=>queue.then(()=>serializeRoot(root,async()=>{
+    catalog?.close();catalog=undefined;indexedRevision=undefined;pending.clear();receipts.clear();searches.clear()
+    await discardImages(root,[...drafts.keys()]).catch(()=>{})
+    drafts.clear()
+  }))
   return dispatch
 }

@@ -6,6 +6,7 @@ import {isDeepStrictEqual} from 'node:util'
 import {parseDocument, stringify as yamlStringify} from 'yaml'
 import {inspectEvidence} from './evidence.js'
 import {createModes} from './rules.js'
+import {validateVisuals, visualModes, validId, photos, imageLimit} from './visuals.js'
 
 // Hard limits are intentionally small enough to bound memory use on every read.
 export const MAX_ENTRY_BYTES = 256 * 1024
@@ -30,7 +31,7 @@ const PERMISSIONS = ['search', 'read', 'plan']
 const KNOWN_META = new Set([
   'schema_version', 'id', 'library', 'name', 'lifecycle', 'tags', 'summary',
   'status', 'source', 'notes', 'storage', 'entry', 'relations', 'custom',
-  'evidence', 'created_at', 'updated_at',
+  'evidence', 'visuals', 'created_at', 'updated_at',
 ])
 const locks = new Map()
 
@@ -211,6 +212,7 @@ function normalizeMeta(value, rel, relSegments) {
     fail('STORE_VALIDATION', '资产 storage.mode 无效')
   }
   if (hasOwn(meta, 'entry')) validateEntry(meta.entry, mode)
+  try { validateVisuals(meta) } catch (e) { fail('STORE_VALIDATION', e.message) }
   if (hasOwn(meta, 'evidence') && !isPlainObject(meta.evidence)) {
     fail('STORE_VALIDATION', '资产 evidence 必须是对象')
   }
@@ -266,7 +268,8 @@ function validateConfig(value) {
   const checkRule = (rule, library) => {
     if (!isPlainObject(rule)) fail('STORE_VALIDATION', '规范必须是对象')
     const keys = ['instructions', 'required', ...(library ? ['id', 'name'] : [])].sort()
-    const optional = ['permissions','level','dimensions','seeds','tagPolicy','dedup',...(library?['examples']:['allowAgentDirectInbox','agentCreateMode'])]
+    const optional = ['permissions','level','dimensions','seeds','tagPolicy','dedup','visualMode',...(library?['examples']:['allowAgentDirectInbox','agentCreateMode'])]
+    if (hasOwn(rule,'visualMode') && !visualModes.includes(rule.visualMode)) fail('STORE_VALIDATION','配图策略无效')
     const own = Object.keys(rule).filter(k=>!optional.includes(k)).sort()
     if (hasOwn(rule,'level') && !['none','discover','search','read','propose'].includes(rule.level)) fail('STORE_VALIDATION','权限档位无效')
     if (keys.length !== own.length || keys.some((key, i) => key !== own[i])) {
@@ -604,6 +607,12 @@ async function writeNewFile(path, bytes) {
     await handle.writeFile(bytes)
     await handle.sync()
   } catch (error) {
+    // Only remove files we actually created. A failed exclusive open may be an existing file.
+    if (handle) {
+      await handle.close().catch(() => {})
+      handle = null
+      await unlink(path).catch(() => {})
+    }
     throw mapFs(error, path)
   } finally {
     if (handle) await handle.close().catch(() => {})
@@ -634,6 +643,75 @@ async function withLock(name, fn) {
     release()
     if (locks.get(name) === tail) locks.delete(name)
   }
+}
+
+const imageName = item => `${item.id}.${item.format}`
+async function stagingDir(root) {
+  const {system}=await ensureSystemDirs(await safeRoot(root))
+  return childDirectory(system,'image-uploads',{create:true,canonical:true})
+}
+export async function stageImage(root,item,bytes) {
+  if (!validId(item.id)) fail('STORE_VALIDATION','无效的图片 ID')
+  await writeNewFile(join(await stagingDir(root),item.id),bytes)
+}
+export async function discardImages(root,ids) {
+  if(!ids.length) return
+  const dir=await stagingDir(root)
+  for (const id of ids) if(validId(id)) await unlink(join(dir,id)).catch(()=>{})
+}
+export async function pruneImages(root,keep) {
+  const dir=await stagingDir(root)
+  for(const id of await readdir(dir)) {
+    if(!validId(id)||keep.has(id)) continue
+    const file=join(dir,id), st=await optionalLstat(file)
+    if(st?.isFile()&&st.nlink===1&&st.mtimeMs<Date.now()-1800000) await unlink(file).catch(()=>{})
+  }
+}
+export async function imageBytes(root,item,rel) {
+  if(!validId(item?.id)||!['png','jpeg','webp'].includes(item.format)) fail('STORE_VALIDATION','无效的图片')
+  const dir=rel===undefined ? await stagingDir(root) :
+    await resolveDirectories(await safeRoot(root),[...parseRel(rel),'images'],{canonical:true})
+  const data=await readRegularBytes(join(dir,rel===undefined?item.id:imageName(item)),imageLimit,{baseDir:dir,label:'图片'})
+  if(data.length!==item.size||sha256(data)!==item.sha256) fail('STORE_CONFLICT','图片已变化，请重新选择')
+  return data
+}
+async function installImages(root,assetDir,meta,previous,written) {
+  const prior=new Map(photos(previous).map(x=>[x.id,x]))
+  for(const item of photos(meta)) {
+    const existing=prior.get(item.id)
+    if(existing) {
+      if(!isDeepStrictEqual({...existing,caption:item.caption},item)) fail('STORE_VALIDATION','已存图片不可替换')
+      continue
+    }
+    const bytes=await imageBytes(root,item)
+    const dir=await childDirectory(assetDir,'images',{create:true,canonical:true})
+    const file=join(dir,imageName(item))
+    await writeNewFile(file,bytes)
+    written.push(file)
+  }
+}
+
+// Recovery only considers plugin-created names in an interrupted transaction, never arbitrary files.
+export async function recoverImages(root) {
+  const {system}=await ensureSystemDirs(await safeRoot(root))
+  const record=join(system,'image-transaction.json')
+  if(!await optionalLstat(record)) return
+  const {rel,items}=JSON.parse(await readRegularBytes(record,16384,{baseDir:system}))
+  const current=await load(root,rel)
+  const keep=new Set(photos(current.meta).map(imageName))
+  for(const item of items) {
+    if(keep.has(imageName(item))) continue
+    try {
+      await imageBytes(root,item,rel)
+      const dir=await resolveDirectories(root,[...parseRel(rel),'images'],{canonical:true})
+      await unlink(join(dir,imageName(item)))
+    } catch(e) {
+      // A changed or unsafe file no longer belongs to this transaction. Leave it
+      // alone instead of blocking subsequent photo edits across the entire root.
+      if(!['STORE_NOT_FOUND','STORE_CONFLICT','STORE_UNSAFE','STORE_TOO_LARGE'].includes(e.code)) throw e
+    }
+  }
+  await unlink(record)
 }
 
 async function createAsset(rootDir, rel, relSegments, rawMeta, attachment, prepare) {
@@ -681,6 +759,7 @@ async function createAsset(rootDir, rel, relSegments, rawMeta, attachment, prepa
   let finalDir = null
   let createdFinal = false
   try {
+    await installImages(rootDir,stage,meta,null,[])
     if (attachment) {
       const kind = attachment.evidence ? 'evidence' : 'content'
       const folder = join(stage, kind)
@@ -776,7 +855,17 @@ async function updateAsset(rootDir, rel, relSegments, rawMeta, expectedVersion, 
   let stage = null
   let temp = null
   let movedEvidence = false
+  const written=[]
+  const changed=[...photos(current.meta),...photos(incoming)].filter(x=>
+    !photos(current.meta).some(a=>a.id===x.id)||!photos(incoming).some(a=>a.id===x.id))
   try {
+    if(changed.length){
+      await recoverImages(rootDir)
+      const {system}=await ensureSystemDirs(rootDir)
+      const log=await writeTemp(tmp,'images',Buffer.from(JSON.stringify({rel,items:changed.map(({id,format,sha256,size})=>({id,format,sha256,size}))})))
+      await rename(log,join(system,'image-transaction.json'))
+    }
+    await installImages(rootDir,assetDir,incoming,current.meta,written)
     if (attachment) {
       if (await optionalLstat(join(assetDir, 'evidence'))) {
         fail('STORE_CONFLICT', '证据目录已存在，不能覆盖')
@@ -814,8 +903,10 @@ async function updateAsset(rootDir, rel, relSegments, rawMeta, expectedVersion, 
     if (prepare) await prepare(sha256(bytes))
     await rename(temp, join(assetDir, 'asset.yaml'))
     movedEvidence = false
+    if(changed.length) await recoverImages(rootDir).catch(()=>{})
     return {meta: parsed, rel: rel, version: sha256(bytes)}
   } catch (error) {
+    for(const file of written) await unlink(file).catch(()=>{})
     if (movedEvidence) await rm(join(assetDir, 'evidence'), {recursive: true, force: true}).catch(() => {})
     if (error instanceof StoreError) throw error
     throw mapFs(error, '提交资产元数据')

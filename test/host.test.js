@@ -100,7 +100,7 @@ test('apply registers the six Agent tools and runtime skill asset-manager, then 
   assert.deepEqual(Object.keys(state.tools.get('asset_catalog').parameters.properties), [])
   assert.deepEqual(
     Object.keys(state.tools.get('asset_plan').parameters.properties).sort(),
-    ['alternativeLibrary','candidateTags','category','classificationReason','dedupToken','existingTags','id','library','op','patch','relatedAssets','version'],
+    ['alternativeLibrary','candidateTags','category','classificationReason','dedupToken','diagram','existingTags','id','library','op','patch','relatedAssets','version'],
   )
   assert.equal(state.tools.get('asset_plan').parameters.properties.patch.additionalProperties, false)
   for (const key of ['library', 'tags', 'storage', 'entry', 'sourceFile', 'evidence']) {

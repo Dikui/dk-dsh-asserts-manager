@@ -208,6 +208,38 @@
       'field.library': '资产库',
       'field.lifecycle': '生命周期',
       'field.tags': '标签',
+      'field.visuals': '配图',
+      'visual.mode': 'Agent 步骤图',
+      'visual.inherit': '继承全局',
+      'visual.off': '关闭',
+      'visual.manual': '仅明确要求（需审批）',
+      'visual.smart': '智能（仅自动判断新建资产）',
+      'visual.hint': '仅将原文明确的 3–6 个连续步骤排成示意图。关闭不删除已有图，不影响手动上传。',
+      'visual.steps': 'Agent 步骤示意图',
+      'visual.user': '用户上传',
+      'visual.current': '当前配图（未更改）',
+      'visual.privacy': '图片会暂存到 DSH 主机，不会自动发给模型。请先遮盖账号、路径等敏感信息。',
+      'visual.reference': '移除配图后才能切换到原位引用。',
+      'visual.uploading': '正在上传第 {n} / {total} 张…',
+      'visual.failure': '本次已添加 {n} 张，另有 {rest} 张未添加：{message}',
+      'visual.defaultCover': '自动封面',
+      'visual.include': '同时保存步骤图',
+      'visual.before': '原配图',
+      'visual.after': '提交后配图',
+      'visual.cover': '封面',
+      'visual.choose': '设为封面',
+      'visual.auto': '自动选择封面',
+      'visual.caption': '图注（可选）',
+      'visual.remove': '移除',
+      'visual.up': '前移',
+      'visual.down': '后移',
+      'visual.prev': '上一张',
+      'visual.next': '下一张',
+      'visual.missing': '图片不可用',
+      'visual.disabled': '本机缺少图片解码组件，暂不可上传。',
+      'visual.drop': '选择、粘贴或拖入静态 PNG、JPEG 或 WebP',
+      'visual.limit': '最多 8 张，合计 32 MiB；单张不超过 8 MiB、1600 万像素。',
+      'visual.zoom': '放大图片',
       'field.summary': '摘要',
       'field.status': '状态',
       'field.source': '来源',
@@ -620,6 +652,38 @@
       'field.library': 'Library',
       'field.lifecycle': 'Lifecycle',
       'field.tags': 'Tags',
+      'field.visuals': 'Visuals',
+      'visual.mode': 'Agent step diagrams',
+      'visual.inherit': 'Inherit global setting',
+      'visual.off': 'Off',
+      'visual.manual': 'On explicit request (review required)',
+      'visual.smart': 'Smart (automatic only for new assets)',
+      'visual.hint': 'Only 3–6 consecutive steps from the source. Turning this off keeps existing visuals and manual uploads.',
+      'visual.steps': 'Agent step diagram',
+      'visual.user': 'User upload',
+      'visual.current': 'Current visuals (unchanged)',
+      'visual.privacy': 'Images are staged on the DSH host, not automatically sent to a model. Hide sensitive details such as accounts and paths first.',
+      'visual.reference': 'Remove the images before switching to a reference.',
+      'visual.uploading': 'Uploading image {n} of {total}…',
+      'visual.failure': 'Added {n} images. {rest} not added: {message}',
+      'visual.defaultCover': 'Automatic cover',
+      'visual.include': 'Save the step diagram too',
+      'visual.before': 'Previous visuals',
+      'visual.after': 'Visuals after approval',
+      'visual.cover': 'Cover',
+      'visual.choose': 'Set as cover',
+      'visual.auto': 'Automatic cover',
+      'visual.caption': 'Optional caption',
+      'visual.remove': 'Remove',
+      'visual.up': 'Move earlier',
+      'visual.down': 'Move later',
+      'visual.prev': 'Previous image',
+      'visual.next': 'Next image',
+      'visual.missing': 'Image unavailable',
+      'visual.disabled': 'Image decoder unavailable. Uploads disabled.',
+      'visual.drop': 'Select, paste or drop static PNG, JPEG or WebP images',
+      'visual.limit': 'Up to 8 images, 32 MiB total. Each at most 8 MiB and 16 megapixels.',
+      'visual.zoom': 'Enlarge image',
       'field.summary': 'Summary',
       'field.status': 'Status',
       'field.source': 'Source',
@@ -862,7 +926,11 @@
       method: 'POST',
       headers: { 'content-type': 'application/json', 'x-local-assets-request': '1' },
       credentials: 'same-origin',
-      body: JSON.stringify({ action: action, input: input == null ? {} : input })
+      body: action === 'uploadImage' ? input : JSON.stringify({ action: action, input: input == null ? {} : input })
+    }
+    if (action === 'uploadImage') {
+      init.headers['content-type'] = 'application/octet-stream'
+      init.headers['x-local-assets-upload'] = 'image'
     }
     if (window.location && window.location.protocol === 'dsh-app:' && window.location.host === 'app') {
       init.headers['x-local-assets-desktop'] = '1'
@@ -877,6 +945,7 @@
       netErr.code = 'NETWORK'
       throw netErr
     }
+    if (action === 'image' && res.ok) return res.blob()
     var payload = null
     try { payload = await res.json() } catch (_) { payload = null }
     if (!res.ok || !payload || payload.ok !== true) {
@@ -1115,6 +1184,7 @@
     return {
       configVersion: configVersion,
       global: {
+        ...(r.visualMode ? {visualMode:r.visualMode} : {}),
         instructions: typeof r.instructions === 'string' ? r.instructions : '',
         required: normalizeRequired(r.required),
         dimensions: ruleList(r.dimensions || []),
@@ -1133,6 +1203,7 @@
       configVersion: configVersion,
       library: {
         id: trimStr(r.id),
+        ...(r.visualMode ? {visualMode:r.visualMode==='inherit'?null:r.visualMode} : {}),
         instructions: typeof r.instructions === 'string' ? r.instructions : '',
         required: normalizeRequired(r.required),
         dimensions: ruleList(r.dimensions || []),
@@ -1521,6 +1592,7 @@
         }
         function onKey(e) {
           var cur = latest.current
+          if (node && node.querySelector('.la-zoom[open]')) return
           if (e.key === 'Escape') {
             if (cur.onClose && !cur.busy) { e.stopPropagation(); cur.onClose() }
             return
@@ -1603,6 +1675,103 @@
     function ValueText(props) {
       var formatted = formatValue(props.value, props.field)
       return h('span', { className: formatted.mono ? 'la-mono la-value-mono' : (formatted.empty ? 'la-value-empty' : 'la-value-text') }, formatted.text)
+    }
+
+    function Photo({request,alt,fallback}) {
+      const anchor=useRef(null), [src,setSrc]=useState(null), key=JSON.stringify(request)
+      useEffect(()=>{
+        let disposed=false, url, observer
+        const abort=new AbortController()
+        setSrc(null)
+        function load(){
+          observer?.disconnect()
+          dispatch('image',request,{signal:abort.signal}).then(blob=>{
+            if(!disposed){url=URL.createObjectURL(blob);setSrc(url)}
+          }).catch(()=>{if(!disposed)setSrc(false)})
+        }
+        if(typeof IntersectionObserver==='function' && anchor.current){
+          observer=new IntersectionObserver(entries=>{if(entries.some(e=>e.isIntersecting))load()},{rootMargin:'100px'})
+          observer.observe(anchor.current)
+        }else load()
+        return ()=>{disposed=true;abort.abort();observer?.disconnect();if(url)URL.revokeObjectURL(url)}
+      },[key])
+      return h('span',{ref:anchor,className:'la-photo'},src===false?(fallback||t('visual.missing')):
+        src?h('img',{src,alt:alt||'',onError:()=>setSrc(false)}):h(Spinner,{small:true}))
+    }
+    function Cover({row,tone}){
+      const {cover,meta}=row
+      const icon=h('span',{className:'la-lib-avatar la-tone-'+tone},h(Icon,{name:LIBRARY_ICONS[meta.library]||'folder',size:18}))
+      if(!cover)return icon
+      return h('span',{className:'la-cover',title:t('field.visuals')+' · '+cover.count},
+        cover.kind==='steps'?h('span',{className:'la-step-icon','aria-label':t('visual.steps')},'1 → 2'):
+          h(Photo,{request:{id:meta.id,imageId:cover.id,thumbnail:true},fallback:icon}),h('small',null,cover.count))
+    }
+    function Steps({item}){
+      return h('div',{className:'la-steps'},h('strong',null,item.title),
+        h('ol',null,item.steps.map((step,i)=>h('li',{key:i},step))))
+    }
+    function coverId(v){return v.coverId || (v.items.find(x=>x.kind==='image')||v.items[0])?.id}
+    function photoInfo(item){
+      const size=item.size<1048576?Math.ceil(item.size/1024)+' KiB':(item.size/1048576).toFixed(2)+' MiB'
+      return t('visual.user')+' · '+item.width+' × '+item.height+' · '+size
+    }
+    function Gallery({meta,before,token,label}){
+      const v=meta.visuals, images=v.items.filter(x=>x.kind==='image')
+      const [index,show]=useState(null), zoom=useRef(null), current=images[index]
+      function request(item,thumbnail){
+        const staged=token&&!before?.visuals?.items.some(x=>x.id===item.id)
+        return {imageId:item.id,thumbnail,...(staged?{token}:{id:meta.id})}
+      }
+      useEffect(()=>{if(current&&!zoom.current.open)zoom.current.showModal()},[current])
+      function step(n){show((index+n+images.length)%images.length)}
+      return h('section',{className:'la-gallery'},h('h3',{className:'la-section-title'},label||t('field.visuals')),
+        h('div',{className:'la-frames'},v.items.map(item=>{
+          const diagram=item.kind==='steps'
+          return h('figure',{key:item.id,className:diagram?'la-diagram':''},
+            diagram?h(Steps,{item}):h('button',{type:'button',className:'la-open-photo','aria-label':t('visual.zoom')+' '+(images.indexOf(item)+1),onClick:()=>show(images.indexOf(item))},
+              h(Photo,{request:request(item,true),alt:item.caption})),
+            h('figcaption',null,coverId(v)===item.id?h(Badge,{small:true,tone:'brand'},t(v.coverId?'visual.cover':'visual.defaultCover')):null,' ',
+              diagram?t('visual.steps'):photoInfo(item),!diagram&&item.caption?h('div',null,item.caption):null))
+        })),
+        current?h('dialog',{ref:zoom,className:'la-zoom','aria-label':t('visual.zoom'),onClose:()=>show(null),onKeyDown:e=>{
+          if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();step(e.key==='ArrowLeft'?-1:1)}
+        }},h(Photo,{key:current.id,request:request(current,false),alt:current.caption}),
+          h('div',{className:'la-review-row'},h(Button,{disabled:images.length===1,onClick:()=>step(-1),'aria-label':t('visual.prev')},'←'),
+            h('span',null,(index+1)+' / '+images.length),h(Button,{disabled:images.length===1,onClick:()=>step(1),'aria-label':t('visual.next')},'→'),
+            h('span',{className:'la-flex-spacer'}),h(Button,{onClick:()=>zoom.current.close()},t('app.close'))),current.caption):null)
+    }
+    function visualInput(v){
+      return {coverId:v.coverId,items:v.items.map(x=>x.kind==='steps'?{id:x.id}:
+        {caption:x.caption,...(x.uploadId?{uploadId:x.uploadId}:{id:x.id})})}
+    }
+    function discard(item){if(item.uploadId)dispatch('discardImage',{uploadId:item.uploadId}).catch(()=>{})}
+    function VisualEditor({value:v,onChange:set,enabled,busy,upload,id,progress,problem}){
+      const {items}=v
+      function move(i,n){const next=items.slice();next.splice(i+n,0,next.splice(i,1)[0]);set({...v,items:next})}
+      return h('fieldset',{className:'la-visual-editor',disabled:busy},
+        h('legend',{className:'la-form-title'},t('field.visuals')),
+        enabled?h('label',{className:'la-drop',onDragOver:e=>e.preventDefault(),onDrop:e=>{e.preventDefault();upload(Array.from(e.dataTransfer.files))}},
+          t('visual.drop'),h('small',null,t('visual.limit')),h('small',null,t('visual.privacy')),
+          h('input',{type:'file',multiple:true,accept:'image/png,image/jpeg,image/webp',onChange:e=>{upload(Array.from(e.target.files));e.target.value=''}})):
+        enabled===false?h('p',{className:'la-form-help'},t('visual.disabled')):null,
+        progress?h('div',{className:'la-review-row',role:'status'},h(Spinner,{small:true}),progress):null,
+        problem?h(Notice,{tone:'error'},problem):null,
+        items.map((item,i)=>{
+          const selected=coverId(v)===item.id
+          return h('div',{key:item.id,className:'la-visual-item'},
+            h('div',{className:'la-form-help'},item.kind==='steps'?t('visual.steps'):photoInfo(item)),
+            item.kind==='steps'?h(Steps,{item}):h('div',{className:'la-visual-caption'},
+              h(Photo,{request:item.uploadId?{uploadId:item.uploadId,thumbnail:true}:{id,imageId:item.id,thumbnail:true}}),
+              h('input',{className:'la-input','aria-label':t('visual.caption')+' '+(i+1),maxLength:200,placeholder:t('visual.caption'),value:item.caption,onChange:e=>{
+                const next=items.slice();next[i]={...item,caption:e.target.value};set({...v,items:next})
+              }})),
+            h('div',{className:'la-review-row'},
+              h(Button,{size:'sm',disabled:!i,onClick:()=>move(i,-1),'aria-label':t('visual.up')},'↑'),
+              h(Button,{size:'sm',disabled:i===items.length-1,onClick:()=>move(i,1),'aria-label':t('visual.down')},'↓'),
+              selected&&!v.coverId?h(Badge,{tone:'brand',small:true},t('visual.defaultCover')):null,
+              h(Button,{size:'sm','aria-pressed':v.coverId===item.id,onClick:()=>set({items,coverId:item.id})},t(v.coverId===item.id?'visual.cover':'visual.choose')),
+              h(Button,{size:'sm',variant:'ghost-danger',onClick:()=>{discard(item);set({items:items.filter(x=>x!==item),coverId:v.coverId===item.id?undefined:v.coverId})}},t('visual.remove'))))
+        }),v.coverId?h(Button,{size:'sm',onClick:()=>set({items})},t('visual.auto')):null)
     }
 
     function DetailModal(props) {
@@ -1733,6 +1902,7 @@
               h(Badge, { tone: LIFECYCLE_TONES[meta.lifecycle] || 'neutral' }, t('lifecycle.' + meta.lifecycle)),
               meta.evidence ? h(Badge, { tone: 'violet' }, t('detail.field.evidence')) : null),
             h('p', { className: 'la-detail-summary' + (meta.summary ? '' : ' la-value-empty') }, meta.summary || t('detail.noSummary'))),
+          meta.visuals ? h(Gallery,{meta:meta}) : null,
           h('div', { className: 'la-detail-tags' },
           meta.tags && meta.tags.length ? meta.tags.map(function (tag) { return h(TagPill, { key: tag }, tag) }) : h('span', { className: 'la-value-empty' }, t('detail.noTags'))),
           meta.lifecycle === 'archived' ? h('p', { className: 'la-inline-hint' }, h(Icon, { name: 'info', size: 14 }), t('detail.archiveHint')) : null,
@@ -1779,7 +1949,7 @@
       var warning = healthWarning(row.health)
       return h('button', { type: 'button', className: 'la-asset-card', onClick: function () { props.onOpen(meta.id) }, 'aria-label': warning ? meta.name + ' — ' + warning : meta.name },
         h('span', { className: 'la-asset-card-top' },
-          h('span', { className: 'la-lib-avatar la-tone-' + tone }, h(Icon, { name: LIBRARY_ICONS[meta.library] || 'folder', size: 18 })),
+          h(Cover,{row:row,tone:tone}),
           h('span', { className: 'la-asset-card-lib' }, props.libraryLabel),
           h('span', { className: 'la-flex-spacer' }),
           warning ? h('span', { className: 'la-health-flag', title: typeof row.health === 'string' ? row.health : warning }, h(Icon, { name: 'alertTriangle', size: 13 }), warning) : null,
@@ -1952,6 +2122,7 @@
               h('span', { className: 'la-proposal-main' },
                 h('span', { className: 'la-proposal-line' },
                   h('span', { className: 'la-proposal-name' }, proposalDisplayName(p)),
+                  p.diagramIncluded ? h(Badge,{tone:'brand',small:true},t('visual.steps')) : null,
                   h(Badge, { tone: OP_TONES[p.op] || 'neutral', small: true }, t('op.' + p.op)),
                   expired ? h(Badge, { tone: 'error', small: true }, t('proposal.expiredBadge')) : null),
                 h('span', { className: 'la-proposal-meta' }, h('span', { className: 'la-mono' }, p.rel || t('common.notSet'))),
@@ -2076,7 +2247,9 @@
       var [error, setError] = useState(null)
       var aliveRef = useRef(true)
       useEffect(function () { aliveRef.current = true; return function () { aliveRef.current = false } }, [p.token])
-      var diff = useMemo(function () { return diffMeta(p.before, p.after) }, [p])
+      var changes = useMemo(function () { return diffMeta(p.before, p.after) }, [p])
+      var diff = changes.filter(function(d){return d.key!=='visuals'})
+      var visualsChanged = changes.length!==diff.length
       var isNew = !p.before
       var expired = isProposalExpired(p)
       var opName = t('op.' + p.op)
@@ -2128,7 +2301,7 @@
       ]
       var diffView
       if (!diff.length) {
-        diffView = h('p', { className: 'la-muted' }, t('proposal.noDiff'))
+        diffView = visualsChanged ? null : h('p', { className: 'la-muted' }, t('proposal.noDiff'))
       } else if (isNew) {
         diffView = h('div', { className: 'la-diff la-diff-new' }, diff.map(function (d) {
           return h('div', { className: 'la-diff-row', key: d.key },
@@ -2176,6 +2349,11 @@
           isNew ? h(Notice, { tone: 'info' }, t('proposal.newAsset')) : null,
           h('section', { className: 'la-detail-section' },
             h('h3', { className: 'la-section-title' }, t('proposal.changes')),
+            original.hasDiagramRequest && original.op==='create' && !p.diagramBlocked ? h('label',{className:'la-review-row'},
+              h('input',{type:'checkbox',checked:p.diagramIncluded,disabled:!!busy||expired,onChange:function(e){preview(Object.assign({},review,{includeDiagram:e.target.checked}))}}),t('visual.include')) : null,
+            visualsChanged && p.before && p.before.visuals ? h(Gallery,{meta:p.before,label:t('visual.before')}) : null,
+            !visualsChanged && p.after.visuals && changes.some(d=>d.key==='summary'||d.key==='notes') ? h(Gallery,{meta:p.after,label:t('visual.current')}) : null,
+            visualsChanged ? (p.after.visuals ? h(Gallery,{meta:p.after,before:p.before,token:p.token,label:t('visual.after')}) : h('p',null,t('visual.after'),' —')) : null,
             diffView),
           p.warnings && p.warnings.length ? h('section', { className: 'la-detail-section' },
             h('h3', { className: 'la-section-title' }, t('proposal.warnings')),
@@ -2202,6 +2380,38 @@
       var refAvailable = bindingKeys.length > 0
       var editRow = isEdit ? props.row : null
       var editMeta = editRow ? editRow.meta : null
+      const initial=editMeta?.visuals||{items:[]}
+      const [visuals,setVisuals]=useState(initial), uploads=useRef(new Map())
+      const [progress,setProgress]=useState(''), [problem,setProblem]=useState('')
+      useEffect(()=>()=>uploads.current.forEach(discard),[])
+      function pasteImages(e){
+        if(!managed||!catalog.imagesEnabled||busy)return
+        const data=e.clipboardData
+        if(!data?.files.length || data.types?.includes('text/plain'))return
+        const images=Array.from(data.files).filter(file=>file.type.startsWith('image/'))
+        if(images.length){e.preventDefault();upload(images)}
+      }
+      async function upload(files){
+        if(busy||!files.length)return
+        setBusy(true);setProblem('');setError(null)
+        const items=visuals.items.slice(), photos=items.filter(x=>x.kind==='image')
+        let total=photos.reduce((n,x)=>n+x.size,0)
+        try{
+          if(files.length+photos.length>8||files.some(f=>f.size>8388608))throw Error(t('visual.limit'))
+          for(const file of files){
+            setProgress(t('visual.uploading',{n:items.length-visuals.items.length+1,total:files.length}))
+            const item=await dispatch('uploadImage',file)
+            item.uploadId=item.id
+            if(!aliveRef.current){discard(item);return}
+            total+=item.size
+            if(total>33554432){discard(item);throw Error(t('visual.limit'))}
+            uploads.current.set(item.id,item);items.push(item)
+          }
+        }catch(err){
+          const n=items.length-visuals.items.length
+          if(aliveRef.current)setProblem(t('visual.failure',{n,rest:files.length-n,message:formatError(err)}))
+        }finally{if(aliveRef.current){setProgress('');setVisuals({...visuals,items});setBusy(false)}}
+      }
       var [form, setForm] = useState(function () {
         if (isEdit) return initialEditForm(editMeta || {})
         // Collect into the selected library, falling back to Ideas.
@@ -2221,9 +2431,13 @@
       var effReq = selectedLib ? effectiveRequired(selectedLib, globalCfg) : normalizeRequired(globalCfg.required)
       var reqText = effReq.length ? t('create.ruleHint.required', { fields: joinList(effReq.map(function (f) { return t('field.' + f) })) }) : t('create.ruleHint.none')
       var formId = isEdit ? 'la-edit-form' : 'la-create-form'
+      const managed=isEdit?editMeta.storage?.mode!=='reference':form.mode!=='reference'
+      const changed=JSON.stringify(visualInput(initial))!==JSON.stringify(visualInput(visuals))
+      const editor=(managed||visuals.items.length)?h(VisualEditor,{id:editMeta?.id,value:visuals,busy,onChange:setVisuals,upload,progress,problem,enabled:managed?catalog.imagesEnabled:null}):null
       function set(key, val) { setForm(function (prev) { var next = Object.assign({}, prev); next[key] = val; return next }) }
 
       function chooseMode(mode) {
+        if(busy||mode==='reference'&&visuals.items.length)return
         if (mode === 'reference' && !refAvailable) return
         setForm(function (prev) { return Object.assign({}, prev, { mode: mode, entry: mode === 'reference' ? prev.entry : '', evidence: mode === 'file' ? prev.evidence : false, refRoot: mode === 'reference' && !prev.refRoot && bindingKeys.length ? bindingKeys[0] : prev.refRoot }) })
       }
@@ -2239,10 +2453,12 @@
         try {
           if (isEdit) {
             input = buildUpdateInput(form, editRow)
+            if(!input&&changed)input={op:'update',id:editMeta.id,version:editRow.version}
             if (!input) { setError(t('create.noChanges')); return }
           } else {
             input = buildCreateInput(form, lib, bindingKeys)
           }
+          if(changed)input.visuals=visualInput(visuals)
         } catch (err) {
           var code = err && err.validation
           setError(t(code ? 'create.' + code : 'create.planError', { message: formatError(err) }))
@@ -2253,6 +2469,7 @@
           var res = await dispatch('plan', input)
           if (!aliveRef.current) return
           setBusy(false)
+          uploads.current.clear()
           props.onProposal(res, props.mode)
         } catch (err) {
           if (!aliveRef.current) return
@@ -2264,7 +2481,7 @@
 
       var body
       if (isEdit) {
-        body = h('form', { id: formId, className: 'la-form', onSubmit: function (e) { e.preventDefault(); submit() }, noValidate: true },
+        body = h('form', { id: formId, className: 'la-form', onPaste: pasteImages, onSubmit: function (e) { e.preventDefault(); submit() }, noValidate: true },
           error ? h(Notice, { tone: 'error' }, error) : null,
           h('div', { className: 'la-form-section' },
             h('div', { className: 'la-form-grid' },
@@ -2278,6 +2495,7 @@
               h(Field, { id: 'la-e-status', label: t('create.field.status'), htmlFor: 'la-e-status' }, h('input', { id: 'la-e-status', className: 'la-input', type: 'text', value: form.status, placeholder: t('create.field.statusPlaceholder'), onChange: function (e) { set('status', e.target.value) }, autoComplete: 'off' })),
               h(Field, { id: 'la-e-source', label: t('create.field.source'), htmlFor: 'la-e-source' }, h('input', { id: 'la-e-source', className: 'la-input', type: 'text', value: form.source, placeholder: t('create.field.sourcePlaceholder'), onChange: function (e) { set('source', e.target.value) }, autoComplete: 'off' })),
               h(Field, { id: 'la-e-notes', label: t('create.field.notes'), htmlFor: 'la-e-notes' }, h('textarea', { id: 'la-e-notes', className: 'la-textarea', rows: 4, value: form.notes, placeholder: t('create.field.notesPlaceholder'), onChange: function (e) { set('notes', e.target.value) } })))),
+          editor,
           h('div', { className: 'la-form-section' },
             h('h3', { className: 'la-form-title' }, t('create.section.advanced')),
             h(Field, { id: 'la-e-custom', label: t('create.field.custom'), htmlFor: 'la-e-custom', hint: undefined },
@@ -2291,7 +2509,7 @@
         ].filter(Boolean)
         var activeExperienceIssue = selectedLib && selectedLib.id === 'experience' && form.lifecycle === 'active' && !(form.mode === 'file' && form.evidence && trimStr(form.sourceFile))
         var showEntry = form.mode === 'reference'
-        body = h('form', { id: formId, className: 'la-form', onSubmit: function (e) { e.preventDefault(); submit() }, noValidate: true },
+        body = h('form', { id: formId, className: 'la-form', onPaste: pasteImages, onSubmit: function (e) { e.preventDefault(); submit() }, noValidate: true },
           error ? h(Notice, { tone: 'error' }, error) : null,
           h('div', { className: 'la-form-section' },
             h('h3', { className: 'la-form-title' }, t('create.section.basic')),
@@ -2315,9 +2533,10 @@
             h('h3', { className: 'la-form-title' }, t('create.section.storage')),
             h('div', { className: 'la-mode-grid', role: 'radiogroup', 'aria-label': t('create.section.storage') }, modeCards.map(function (m) {
               var on = form.mode === m.id
-              return h('button', { key: m.id, type: 'button', role: 'radio', 'aria-checked': on ? 'true' : 'false', className: 'la-mode-card' + (on ? ' la-mode-on' : ''), onClick: function () { chooseMode(m.id) } },
+              const blocked=m.id==='reference'&&visuals.items.length>0
+              return h('button', { key: m.id, type: 'button', role: 'radio', disabled:busy||blocked, 'aria-checked': on ? 'true' : 'false', className: 'la-mode-card' + (on ? ' la-mode-on' : ''), onClick: function () { chooseMode(m.id) } },
                 h('span', { className: 'la-mode-icon' }, h(Icon, { name: m.icon, size: 19 })),
-                h('span', { className: 'la-mode-text' }, h('span', { className: 'la-mode-title' }, t('create.mode.' + m.id)), h('span', { className: 'la-mode-desc' }, t('create.mode.' + m.id + '.desc'))))
+                h('span', { className: 'la-mode-text' }, h('span', { className: 'la-mode-title' }, t('create.mode.' + m.id)), h('span', { className: 'la-mode-desc' }, t(blocked?'visual.reference':'create.mode.' + m.id + '.desc'))))
             })),
             form.mode === 'file' ? h('div', { className: 'la-form-grid la-form-inset' },
               h(Field, { id: 'la-c-source-file', label: t('create.field.sourceFile'), htmlFor: 'la-c-source-file', requiredMark: true, hint: t('create.field.sourceFileHint') },
@@ -2341,6 +2560,7 @@
               h(Field, { id: 'la-c-source', label: t('create.field.source'), htmlFor: 'la-c-source', optional: true }, h('input', { id: 'la-c-source', className: 'la-input', type: 'text', value: form.source, placeholder: t('create.field.sourcePlaceholder'), onChange: function (e) { set('source', e.target.value) }, autoComplete: 'off' })),
               h(Field, { id: 'la-c-notes', label: t('create.field.notes'), htmlFor: 'la-c-notes', optional: true }, h('textarea', { id: 'la-c-notes', className: 'la-textarea', rows: 4, value: form.notes, placeholder: t('create.field.notesPlaceholder'), onChange: function (e) { set('notes', e.target.value) } })),
               activeExperienceIssue ? h('div', { className: 'la-span-2' }, h(Notice, { tone: 'info' }, t('create.activeExperienceNeedsEvidence'))) : null)),
+          editor,
           h('div', { className: 'la-form-section' },
             h('h3', { className: 'la-form-title' }, t('create.section.advanced')),
             h(Field, { id: 'la-c-custom', label: t('create.field.custom'), htmlFor: 'la-c-custom', optional: true },
@@ -2351,7 +2571,7 @@
       var footer = h(React.Fragment, null,
         h(Button, { variant: 'ghost', disabled: busy, onClick: props.onClose }, t('proposal.later')),
         h('span', { className: 'la-flex-spacer' }),
-        h(Button, { variant: 'primary', icon: 'check', type: 'submit', form: formId, busy: busy, disabled: busy }, busy ? t('create.working') : t(isEdit ? 'create.submit.update' : 'create.submit.create')))
+        h(Button, { variant: 'primary', icon: 'check', type: 'submit', form: formId, busy: busy, disabled: busy }, progress || (busy ? t('create.working') : t(isEdit ? 'create.submit.update' : 'create.submit.create'))))
       return h(Modal, { title: t(isEdit ? 'create.title.update' : 'create.title.create'), subtitle: t(isEdit ? 'create.subtitle.update' : 'create.subtitle.create'), size: 'lg', onClose: busy ? undefined : props.onClose, busy: busy, footer: footer, closeLabel: t('app.close'), alert: error || null }, body)
     }
 
@@ -2617,6 +2837,7 @@
               h('div', null, h('span', { className: 'la-rule-label' }, t('rules.required')), h('div', { className: 'la-rule-value' }, h(RequiredList, { required: global.required }))),
               h('div', null, h('span', { className: 'la-rule-label' }, t('rules.candidates')), h('div', { className: 'la-rule-value' }, t(gTp.allowCandidateTags ? 'rules.on' : 'rules.off'))),
               h('div', null, h('span', { className: 'la-rule-label' }, t('rules.dedup')), h('div', { className: 'la-rule-value' }, t(gDedup ? 'rules.on' : 'rules.off'))),
+              h('div', null, h('span', { className: 'la-rule-label' }, t('visual.mode')), h('div',{className:'la-rule-value'},t('visual.'+(global.visualMode||'off')))),
               h('div', null, h('span', { className: 'la-rule-label' }, t('rules.createMode')), h('div', { className: 'la-rule-value' }, t('rules.mode.' + agentCreateMode(global))))))),
         h('div', { className: 'la-rule-grid' }, libs.map(function (lib) {
           var tone = LIBRARY_TONES[lib.id] || 'neutral'
@@ -2637,6 +2858,7 @@
               h(Button, { size: 'sm', icon: 'edit', onClick: function () { props.onEdit(lib) } }, t('rules.edit'))),
             h('div', { className: 'la-rule-body' },
               h('p', { className: 'la-rule-instructions' + (lib.instructions ? '' : ' la-muted') }, lib.instructions || t('rules.instructionsEmpty')),
+              h('div',{className:'la-rule-row'},h('span',{className:'la-rule-label'},t('visual.mode')),h('div',{className:'la-rule-value'},lib.visualMode?'':t('visual.inherit')+' · ',t('visual.'+(lib.visualMode||global.visualMode||'off')))),
               dimensions.length ? h('div', { className: 'la-rule-row' }, h('span', { className: 'la-rule-label' }, t('rules.dimensions')), h('p', { className: 'la-rule-instructions' }, joinList(dimensions))) : null,
               seeds.length ? h('div', { className: 'la-rule-row' }, h('span', { className: 'la-rule-label' }, t('rules.seeds')), h('p', { className: 'la-rule-instructions' }, joinList(seeds))) : null,
               h('div', { className: 'la-rule-row la-rule-row-split' },
@@ -2658,6 +2880,7 @@
           tagPolicy: { allowCandidateTags: tp.allowCandidateTags, visibility: tp.visibility },
           dedup: { enabled: ruleDedupEnabled(base) },
           agentCreateMode: agentCreateMode(base),
+          visualMode: base.visualMode || (isGlobal?'off':'inherit'),
           dimensions: (base.dimensions || []).join(', '),
           seeds: (base.seeds || []).join(', ')
         }
@@ -2699,7 +2922,8 @@
           seeds: form.seeds,
           tagPolicy: form.tagPolicy,
           dedup: form.dedup,
-          agentCreateMode: form.agentCreateMode
+          agentCreateMode: form.agentCreateMode,
+          visualMode: form.visualMode
         }
         var payload
         if (isGlobal) payload = buildGlobalRulePayload(rule, props.catalog.configVersion)
@@ -2720,6 +2944,9 @@
       var body = h('form', { id: formId, className: 'la-form', onSubmit: function (e) { e.preventDefault(); submit() }, noValidate: true },
         error ? h(Notice, { tone: 'error' }, error) : null,
         pendingCount ? h(Notice, { tone: 'warn' }, t('library.invalidatesPending', { n: pendingCount })) : null,
+        h(Field,{id:'la-visual-mode',label:t('visual.mode'),htmlFor:'la-visual-mode',hint:t('visual.hint')},
+          h('select',{id:'la-visual-mode',className:'la-select',value:form.visualMode,onChange:function(e){set('visualMode',e.target.value)}},
+            (isGlobal?[]:['inherit']).concat(['off','manual','smart']).map(function(k){return h('option',{key:k,value:k},t('visual.'+k))}))),
         isGlobal ? h('div', { className: 'la-form-section' },
           h(Field, { id: 'la-create-mode', label: t('rules.createMode'), htmlFor: 'la-create-mode', hint: t('rules.hint.' + form.agentCreateMode) },
             h('select', { id: 'la-create-mode', className: 'la-select', 'aria-describedby': 'la-create-mode-hint', value: form.agentCreateMode, onChange: function (e) { set('agentCreateMode', e.target.value) } },
@@ -3151,6 +3378,7 @@
         var warnings = Array.isArray(p.warnings) ? p.warnings.filter(Boolean) : []
         var expired = isProposalExpired(p)
         var rows = [{ label: t('proposal.op'), value: t('op.' + p.op) }]
+        if(p.diagramIncluded)rows.push({label:t('field.visuals'),value:t('visual.steps')})
         if (tags.length) rows.push({ label: t('field.tags'), value: tags.slice(0, 6).join(' · ') })
         if (lifecycle) rows.push({ label: t('field.lifecycle'), value: lifecycle })
         var extraRows = summary ? [{ label: t('field.summary'), value: summary }] : []
@@ -3262,6 +3490,7 @@
             h('button', { type: 'button', className: 'la-dock-link', onClick: dockRefresh, disabled: !!busy }, t('dock.refresh'))),
           h('div', { className: 'la-dock-body' },
             h(Badge, { tone: OP_TONES[p.op] || 'neutral', small: true }, t('op.' + p.op)),
+            p.diagramIncluded ? h(Badge,{tone:'brand',small:true},t('visual.steps')) : null,
             lib ? h('span', { className: 'la-dock-lib' }, lib) : null,
             h('span', { className: 'la-dock-name' }, proposalDisplayName(p)),
             tags.length ? h('span', { className: 'la-dock-tags' }, tags.slice(0, 4).join(' · ')) : null),
@@ -3623,6 +3852,33 @@
 .la-section-desc{font-size:13px;line-height:1.65;color:var(--dsw-alias-label-secondary);max-width:700px;margin:0}
 .la-section-title{font-size:12px;font-weight:650;letter-spacing:.03em;color:var(--la-muted);margin:0 0 8px}
 .la-detail-section{margin-top:16px}
+.la-gallery,.la-visual-editor{margin:16px 0 0;padding:0;border:none;min-width:0}
+.la-frames{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,145px),1fr));gap:12px}
+.la-frames figure{margin:0;min-width:0}
+.la-frames figcaption,.la-drop small{color:var(--la-muted);font-size:12px;overflow-wrap:anywhere;line-height:1.6;margin-top:5px}
+.la-photo,.la-step-icon{display:grid;place-items:center;width:100%;height:100%;font-size:12px;overflow:hidden}
+.la-photo img{grid-area:1/1;width:100%;height:100%;min-height:0;min-width:0;object-fit:contain}
+.la-cover{width:48px;height:48px;position:relative;flex:none;overflow:hidden;border-radius:9px;background:var(--dsw-alias-bg-layer-1)}
+.la-cover img{object-fit:cover}
+.la-cover small{position:absolute;bottom:0;right:0;background:var(--la-solid);color:var(--la-on-solid);border-radius:6px 0 0;padding:1px 5px;font-size:10px}
+.la-open-photo,.la-steps,.la-drop,.la-visual-item{padding:12px;background:var(--dsw-alias-bg-base);border-radius:12px;border:1px solid var(--dsw-alias-border-l2);color:inherit;font:inherit}
+.la-open-photo{display:block;width:100%;height:144px;padding:0;cursor:zoom-in;overflow:hidden}
+.la-step-icon,.la-steps li::marker{color:var(--dsw-alias-brand-primary);font-weight:650}
+.la-steps{overflow-wrap:anywhere;font-size:14px;line-height:1.6}
+.la-diagram{grid-column:1/-1}
+.la-steps ol{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,128px),1fr));gap:8px;margin:10px 0 0;padding:0;list-style-position:inside}
+.la-steps li{padding:8px 10px;border-radius:8px;background:color-mix(in srgb,var(--dsw-alias-brand-primary) 8%,transparent)}
+.la-zoom{max-width:92vw;max-height:90vh;border:none;border-radius:14px;color:inherit;background:var(--dsw-alias-bg-layer-1);overflow-wrap:anywhere}
+.la-zoom::backdrop{background:color-mix(in srgb,var(--dsw-alias-bg-base) 80%,transparent)}
+.la-mode-card:disabled{cursor:not-allowed;color:var(--la-muted);background:var(--la-disabled-fill)}
+.la-zoom .la-photo{width:min(80vw,1024px);height:65vh}
+.la-drop{border-style:dashed;display:grid;gap:5px;cursor:pointer;font-size:13px;text-align:center;justify-items:center}
+.la-drop input{max-width:100%;font:inherit}
+.la-drop:hover,.la-drop:focus-within,.la-open-photo:hover{border-color:var(--dsw-alias-brand-primary)}
+.la-visual-item{margin-top:8px;padding-bottom:4px}
+.la-visual-caption{display:grid;align-items:center;gap:10px;grid-template-columns:56px minmax(0,1fr)}
+.la-visual-caption .la-photo{height:56px}
+@media(max-width:560px){.la-steps ol{grid-template-columns:1fr}}
 .la-inline-hint{display:flex;align-items:flex-start;gap:6px;font-size:12px;line-height:1.6;color:var(--la-muted);margin:10px 0 0}
 .la-inline-hint .la-icon{flex:none;margin-top:2px}
 
