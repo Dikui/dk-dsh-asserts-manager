@@ -1,6 +1,5 @@
 import {realpath} from 'node:fs/promises'
-import {homedir} from 'node:os'
-import {basename, dirname, isAbsolute, join, parse, resolve, sep} from 'node:path'
+import {basename, dirname, isAbsolute, parse, resolve} from 'node:path'
 import {MAX_ENTRY_BYTES, readSourceBytes} from './store.js'
 
 const fail = (message, code) => Object.assign(new Error(message), {code})
@@ -14,20 +13,14 @@ export function canIndexText(name, text) {
   return !BINARY.test(text) && !SENSITIVE_NAME.test(name) && !SENSITIVE_TEXT.test(text) && !SECRET_ASSIGN.test(text)
 }
 
-export function workspaceFile(workspace, path, root) {
-  if (typeof workspace !== 'string' || !isAbsolute(workspace) || resolve(workspace) !== workspace || workspace === parse(workspace).root || workspace === homedir()) {
-    throw fail('需要专用工作区', 'INTAKE_UNSAFE_SOURCE')
+export function workspaceFile(workspace, path) {
+  if (typeof workspace !== 'string' || !isAbsolute(workspace)) {
+    throw fail('需要本地会话工作区', 'INTAKE_UNSAFE_SOURCE')
   }
-  if (typeof path !== 'string' || /[:\\\x00-\x1f\x7f]/.test(path) || path.split('/').some(p => !p || p.startsWith('.')) || !/\.(md|markdown|txt)$/i.test(path)) {
-    throw fail('仅支持工作区内非隐藏的 Markdown 或 TXT 相对路径', 'INTAKE_UNSAFE_SOURCE')
+  if (typeof path !== 'string' || /[:\\\x00-\x1f\x7f]/.test(path) || path.split('/').some(p => !p || p === '..') || !/\.(md|markdown|txt)$/i.test(path)) {
+    throw fail('仅支持工作区内的 Markdown 或 TXT 相对路径', 'INTAKE_UNSAFE_SOURCE')
   }
-  const file = resolve(workspace, path)
-  const {DSH_HOME, DSH_PROFILE_DIR} = process.env
-  const denied = [root, join(homedir(), '.dsh'), DSH_PROFILE_DIR, DSH_HOME && join(DSH_HOME, 'profiles')]
-  if (!file.startsWith(workspace + sep) || denied.some(dir => dir && (file === dir || file.startsWith(resolve(dir) + sep)))) {
-    throw fail('不能从资产目录或 DSH 配置目录导入', 'INTAKE_UNSAFE_SOURCE')
-  }
-  return file
+  return resolve(workspace, path)
 }
 
 export async function readSource(file, evidence, workspace) {

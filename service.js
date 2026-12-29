@@ -576,7 +576,7 @@ export function createService({root,bindings={}}={}){
       check(after.storage.mode==='managed','外部引用不可附加导入文件')
       if(agentFile||upload){
         const workspace=agentFile?execMeta?.workspace:undefined
-        const source=agentFile?workspaceFile(workspace,input.source_file,root):input.sourceFile
+        const source=agentFile?workspaceFile(workspace,input.source_file):input.sourceFile
         const {name,digest}=await readSource(source,false,workspace)
         if(upload)check(input.expectedDigest===digest,'文件内容已变化，请重新整理')
         attachment={source,name,digest,evidence:false,textOnly:true}

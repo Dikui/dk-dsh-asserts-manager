@@ -4,7 +4,7 @@
 
 ## 自动入库
 - `intake` 仅限同源 owner，接受 `{sourceFile,library?}`，逐文件调用模型整理。单个 UTF-8 文本 ≤4 MiB；全文检查后，超过 24,576 个 UTF-16 代码单元的正文取 6 段等距节选。绑定全文 SHA-256，提交时复核；读取或模型失败不写入。模型输出不能选择文件路径或授权身份。
-- Agent `asset_plan` 仅 `create` 接受顶层 `source_file`（≤4096 字符，解析后绝对路径也限 4096），不能带 `alternativeLibrary`。主机从本地 `exec.agent.session` 解析 `sandboxPolicy`，核对当前 `workingDirectory` 或会话头 cwd 与策略根相同，仅接受 workspace-write / danger-full-access。工作区相对路径、单链接普通文件、无隐藏路径、非经验库、UTF-8 `.md/.markdown/.txt`、非空且 ≤4 MiB。摘要和实际发布都按块读取。Agent 只拿到 `sourceDigest`，不返回主机绝对路径；owner 提案可见原路径。非新建操作无此入口。
+- Agent `asset_plan` 仅 `create` 接受顶层 `source_file`（≤4096 字符，解析后绝对路径也限 4096），不能带 `alternativeLibrary`。主机从本地 `exec.agent.session` 解析 `sandboxPolicy`，核对当前 `workingDirectory` 或会话头 cwd 与策略根相同，仅接受 workspace-write / danger-full-access。使用工作区相对路径，允许隐藏路径，不按目录名或工作区位置过滤。仅接受单链接普通文件、非经验库、UTF-8 `.md/.markdown/.txt`、非空且 ≤4 MiB。摘要和实际发布都按块读取。Agent 只拿到 `sourceDigest`，不返回主机绝对路径；owner 提案可见原路径。非新建操作无此入口。
 - `plan/create` 的 Agent 路径由用户设置的 `global.agentCreateMode` 决定，不读取会话事件，不接受 `requested` 身份。`review`（默认）只生成提案；`inbox` 强制写入草稿；`active` 强制正式入库。两种直写策略覆盖提交的合法 `patch.lifecycle`。仅用户可通过全局 `configure` 修改策略，旧 `allowAgentDirectInbox` 的 true/false 分别映射到 inbox/review，保存全局规则时改存新字段。
 - Agent 正式直写和用户发起的文本整理（`upload`）均要求跨库查重令牌和五要素，正常返回 `{committed:true,receipt,...}`，疑似重复（包括已有相同正文摘要）返回带 token 的待确认提案。仅 owner 的 `upload` 附文件重复项可选择只更新旧描述，保留原附件。手动操作和 `upload` 不受 Agent 策略影响。
 

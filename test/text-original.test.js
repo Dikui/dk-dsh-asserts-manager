@@ -102,6 +102,39 @@ test('the same large Markdown round-trips byte for byte through asset_plan and o
   assert.equal(hash((await ui.owner('read',{id:saved.receipt.id,content:true})).text),hash(bytes))
 })
 
+for (const [folder,sub] of [['dk-dsh-bots/workspace','.bot-inbox'],['other/workspace','staging/ingest']]) {
+  test(`asset_plan imports from ${folder}/${sub} under the DSH home`, async t => {
+    const {base,services,tool,request} = await setup(t)
+    const home = join(base,'home'), dir = join(home,'.dsh',folder)
+    for (const key of ['HOME','USERPROFILE']) {
+      const previous = process.env[key]
+      t.after(() => {
+        if (previous === undefined) delete process.env[key]
+        else process.env[key] = previous
+      })
+      process.env[key] = home
+    }
+    services.workingDirectory = {get:()=>dir}
+    services.sandboxPolicy = {resolve:()=>({mode:'workspace-write',workspaceRoot:dir})}
+    const path = `${sub}/${file}`
+    await mkdir(join(dir,sub),{recursive:true})
+    await writeFile(join(dir,path),original)
+    const result = await tool('plan',await request(path))
+    assert.equal(result.committed,true)
+    assert.equal(result.receipt.indexed,true)
+    assert.equal(result.sourceDigest,hash(original))
+    assert.equal((await tool('search',{q:'最后一班蓝色电车'})).items[0].meta.id,result.receipt.id)
+  })
+}
+
+test('asset_plan accepts a user-selected text inside a workspace asset directory', async t => {
+  const {root,tool,request} = await setup(t)
+  await writeFile(join(root,'copy.md'),'库内文本')
+  const result = await tool('plan',await request('assets/copy.md'))
+  assert.equal(result.committed,true)
+  assert.equal(result.sourceDigest,hash('库内文本'))
+})
+
 test('workspace import fails closed on forged roots, unsafe files, secrets outside the sample and oversize', async t => {
   const {base,root,state,tool,request,services,owner}=await setup(t)
   const args=await request()
@@ -110,7 +143,6 @@ test('workspace import fails closed on forged roots, unsafe files, secrets outsi
   await mkdir(join(base,'sub'))
   await symlink(base,join(base,'sub','up'))
   await link(join(base,file),join(base,'hard.txt'))
-  await writeFile(join(root,'copy.md'),'库内文本')
   await writeFile(join(base,'bad.txt'),Buffer.from([0xff]))
   await writeFile(join(base,'binary.md'),'\0binary')
   await writeFile(join(base,'large.md'),Buffer.alloc(4*1024**2+1,65))
@@ -120,8 +152,8 @@ test('workspace import fails closed on forged roots, unsafe files, secrets outsi
   await assert.rejects(plan.execute(args),/本地 DSH/)
   await assert.rejects(plan.execute(args,{host:{id:'remote'},agent:{session:{header:{cwd:base}}}}),/本地 DSH/)
   await assert.rejects(tool('plan',{...args,workspace:base}),/不支持/)
-  for(const source_file of ['../a.md','sub/../a.md','/tmp/a.md','.hidden/a.md','assets/copy.md','link.txt','sub/up/unsafe.md','hard.txt','bad.txt','binary.md','large.md','unsafe.md','demo.zip','',null]) {
-    await assert.rejects(tool('plan',{...args,source_file}),/工作区|链接|UTF-8|敏感|超过|资产目录/)
+  for(const source_file of ['../a.md','sub/../a.md','/tmp/a.md','.hidden/../../a.md','link.txt','sub/up/unsafe.md','hard.txt','bad.txt','binary.md','large.md','unsafe.md','demo.zip','',null]) {
+    await assert.rejects(tool('plan',{...args,source_file}),/工作区|链接|UTF-8|敏感|超过/)
   }
   await assert.rejects(tool('plan',{...args,patch:{...patch,entry:'content/foo'}}),/仅能/)
   services.sandboxPolicy={resolve:()=>({mode:'danger-full-access',workspaceRoot:root})}
