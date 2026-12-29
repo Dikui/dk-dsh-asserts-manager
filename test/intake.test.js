@@ -164,7 +164,7 @@ test('duplicate search results are persisted through plan to get a pending token
   assert.deepEqual(result, preview)
   const plan = calls.find(c => c.action === 'plan')
   assert.ok(plan, 'duplicate previews must persist through plan to get a token')
-  // 共用标签但标题不同的结果不算实质相似；由 service 的同名/同来源拦截负责真实重复
+  // 共用标签不自动列为候选；同名或相同正文由 service 独立判断。
   assert.equal(plan.input.relatedAssets, undefined)
   assert.equal(plan.input.dedupToken, 'dup-token')
 })
@@ -341,6 +341,9 @@ test('real createService: first intake commits, second identical file returns a 
   assert.equal(typeof secondResult.token, 'string')
   assert.equal(secondResult.after.name, '离线知识助手')
   assert.ok(Array.isArray(secondResult.relatedAssets) && secondResult.relatedAssets.some(a => a.id === firstResult.receipt.id))
+  assert.deepEqual(secondResult.reviewReasons.map(r => [r.code, r.assetId]), [
+    ['TITLE_IDENTICAL', firstResult.receipt.id], ['BODY_IDENTICAL', firstResult.receipt.id],
+  ])
 
   // 即使标题和来源都变了，相同 SHA-256 仍须确认。
   const third = join(base, '离线知识助手-第三份.md')
@@ -350,4 +353,25 @@ test('real createService: first intake commits, second identical file returns a 
   assert.equal(thirdResult.committed, false)
   assert.equal(typeof thirdResult.token, 'string')
   assert.ok(thirdResult.warnings.some(w => w.includes('SHA-256')))
+})
+
+test('owner intake returns a same-source warning without blocking a complementary note', async t => {
+  const {createService} = await import('../service.js')
+  const {base} = await fixture(t)
+  const root = join(base, 'assets')
+  await mkdir(root)
+  const service = createService({root})
+  t.after(() => service.close())
+  await service('catalog', {}, 'user')
+  const collect = async name => {
+    const sourceFile = join(base, name + '.txt')
+    await writeFile(sourceFile, name + '的独立内容')
+    const {ctx} = makeCtx(JSON.stringify({...modelJson, name, candidateTags: []}))
+    return intake(ctx, service, {sourceFile})
+  }
+  const original = await collect('离线知识助手')
+  const note = await collect('离线知识助手访谈纪要')
+  assert.equal(note.committed, true)
+  assert.notEqual(note.receipt.id, original.receipt.id)
+  assert.ok(note.warnings.some(w => w.includes('相同来源')))
 })

@@ -78,8 +78,9 @@ test('the same large Markdown round-trips byte for byte through asset_plan and o
   }
   assert.equal((await tool('search',{q:'仅限自定义词'})).total,0)
   assert.equal((await owner('search',{q:'仅限自定义词'})).total,1)
-  const duplicate=await tool('plan',{...await request(),patch:{...patch,name:'另一份材料',source:'不同出处'}})
+  const duplicate=await tool('plan',{...await request(),relatedAssets:[id],patch:{...patch,name:'另一份材料',source:'不同出处',relations:[{type:'related',id}]}})
   assert.ok(duplicate.token&&!duplicate.committed)
+  assert.deepEqual(duplicate.reviewReasons,[{code:'BODY_IDENTICAL',message:'正文 SHA-256 相同',assetId:id,assetName:patch.name}])
   assert.equal(duplicate.relatedAssets[0].id,id)
   assert.equal(duplicate.relatedAssets[0].canUpdate,false)
   await assert.rejects(receiptFor(duplicate),/确认/)

@@ -20,6 +20,7 @@ test('only the owner can enable direct creation; plan fields cannot grant it',as
   await assert.rejects(d('configure',{configVersion:catalog.configVersion,global:{agentCreateMode:'active'}}),/仅用户/)
   const spoof=await d('plan',await intakePlan(d,{...complete,lifecycle:'active'},{actor:'requested'}))
   assert.ok(spoof.token&&!spoof.committed)
+  assert.equal(spoof.reviewReasons[0].code,'MANUAL_REVIEW')
   await assert.rejects(d('plan',await intakePlan(d),'requested'),/未知调用者/)
 })
 test('active mode requires five fields and fresh dedup even when ordinary checks are disabled',async t=>{
@@ -41,6 +42,39 @@ test('active mode requires five fields and fresh dedup even when ordinary checks
   assert.equal((await d('search')).total,0)
   assert.equal((await u('catalog')).pending.length,0)
 })
+test('active mode saves related notes from the same source without reviewing or modifying the original',async t=>{
+  const {d,u,catalog}=await setup(t)
+  await u('configure',{configVersion:catalog.configVersion,global:{agentCreateMode:'active'}})
+  const original=await d('plan',await intakePlan(d,{...complete,name:'访谈原文',source:'用户访谈'}))
+  const {id}=original.receipt
+  const before=await d('read',{id})
+  const relations=[{type:'related',id}]
+  const result=await d('plan',await intakePlan(d,{...complete,library:'ideas',name:'访谈整理版',source:'用户访谈',relations},{relatedAssets:[id]}))
+  assert.equal(result.committed,true)
+  assert.ok(result.warnings.some(w=>w.includes('相同来源')))
+  assert.deepEqual((await d('read',{id:result.receipt.id})).meta.relations,relations)
+  assert.equal((await d('read',{id})).version,before.version)
+  assert.equal((await u('catalog')).pending.length,0)
+})
+test('only an exact title triggers review even when more recent titles contain the same words',async t=>{
+  const {d,u,catalog,add}=await setup(t)
+  await u('configure',{configVersion:catalog.configVersion,global:{agentCreateMode:'active'}})
+  const hints=[]
+  for(let i=0;i<6;i++)hints.push((await add({...complete,name:`收据整理器说明 ${i}`})).id)
+  const request=()=>intakePlan(d,{...complete,source:'独立来源'},{relatedAssets:hints})
+  const first=await d('plan',await request())
+  assert.equal(first.committed,true)
+  assert.ok(first.warnings.some(w=>w.includes('关键词')))
+  for(let i=0;i<6;i++)await add({...complete,name:`收据整理器手册 ${i}`})
+  const duplicate=await d('plan',await request())
+  assert.equal(duplicate.committed,false)
+  assert.equal(duplicate.reviewRequired,true)
+  assert.deepEqual(duplicate.relatedAssets.map(a=>a.id),[first.receipt.id])
+  assert.deepEqual(duplicate.reviewReasons,[{code:'TITLE_IDENTICAL',message:'资产标题相同',assetId:first.receipt.id,assetName:complete.name}])
+  const {token}=duplicate
+  assert.deepEqual((await u('preview',{token})).reviewReasons,duplicate.reviewReasons)
+  await assert.rejects(u('commit',{token,review:{updateId:hints[0]}}),/不允许更新/)
+})
 test('active mode forces formal creation, but duplicates and edits still require approval',async t=>{
   const {d,u,catalog}=await setup(t)
   await u('configure',{configVersion:catalog.configVersion,global:{agentCreateMode:'active'}})
@@ -51,10 +85,6 @@ test('active mode forces formal creation, but duplicates and edits still require
   const {token}=saved
   assert.deepEqual(await d('commit',{token}),saved.receipt)
   await assert.rejects(d('plan',request),/查重/)
-  const dup=await d('plan',await intakePlan(d,{...complete,name:'不同标题',library:'ideas'}))
-  assert.ok(!dup.committed&&dup.token)
-  assert.equal(dup.relatedAssets[0].id,saved.receipt.id)
-  await u('reject',{token:dup.token})
   const sameName=await d('plan',await intakePlan(d,{...complete,source:'另一来源'}))
   assert.ok(sameName.token&&!sameName.committed)
   assert.equal(sameName.relatedAssets[0].id,saved.receipt.id)
@@ -63,6 +93,7 @@ test('active mode forces formal creation, but duplicates and edits still require
   for(const op of ['update','archive']){
     const p=await d('plan',{op,id,version,...(op==='update'?{patch:{name:'改名'}}:{})})
     assert.ok(p.token&&!p.committed)
+    assert.equal(p.reviewReasons[0].code,'EXISTING_ASSET')
     await assert.rejects(d('commit',{token:p.token}),/确认/)
   }
   assert.equal((await d('read',{id})).version,version)

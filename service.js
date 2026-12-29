@@ -586,20 +586,29 @@ export function createService({root,bindings={}}={}){
     }
     checkMetaSize(after)
     const similar=[]
+    // Candidates are hints, not evidence. Always check them for actual duplicates too.
     const hits=new Set(relatedAssets.map(x=>typeof x==='string'?x:x?.id))
+    const reviewReasons=[]
+    function recordMatches(filter,code,message){
+      const {items}=catalog.search({...filter,allowedLibraries:ids,limit:5})
+      for(const {meta} of items){
+        hits.add(meta.id)
+        reviewReasons.push({code,message,assetId:meta.id,assetName:meta.name})
+      }
+      return items.length>0
+    }
     if(create&&(intake||lib.dedup.enabled)){
-      for(const r of catalog.search({q:after.name,allowedLibraries:ids,discoveryOnly:!user,metadataOnly:true,limit:5}).items)hits.add(r.meta.id)
-      if(hits.size>relatedAssets.length)warnings.push('可能存在同名资产，请先核对。')
-      if(attachment?.textOnly){
-        const matches=catalog.search({bodyDigest:attachment.digest,allowedLibraries:ids,limit:5})
-        for(const r of matches.items)hits.add(r.meta.id)
-        if(matches.total)warnings.push('已有相同 SHA-256 的正文，请核对是否重复。')
+      if(recordMatches({exactName:after.name},'TITLE_IDENTICAL','资产标题相同')){
+        warnings.push('已有同名资产，请核对是否重复。')
+      }else if(catalog.search({q:after.name,allowedLibraries:ids,discoveryOnly:!user,metadataOnly:true,limit:0}).total){
+        warnings.push('已有资产包含标题关键词，仅供参考。')
+      }
+      if(attachment?.textOnly&&recordMatches({bodyDigest:attachment.digest},'BODY_IDENTICAL','正文 SHA-256 相同')){
+        warnings.push('已有相同 SHA-256 的正文，请核对是否重复。')
       }
       if(intake){
-        const prior=hits.size
-        for(const r of catalog.search({source:after.source,allowedLibraries:ids,limit:5}).items)hits.add(r.meta.id)
-        if(hits.size>prior)warnings.push('存在相同来源，请核对是否重复。')
-        if(upload&&hits.size)warnings.push('选择更新时仅更新描述，保留原文件，不导入新文件。')
+        if(catalog.search({source:after.source,allowedLibraries:ids,limit:0}).total)warnings.push('已有相同来源的资产，来源相同不单独判重。')
+        if(upload&&reviewReasons.length)warnings.push('选择更新时仅更新描述，保留原文件，不导入新文件。')
       }
     }
     for(const hit of hits){
@@ -607,12 +616,13 @@ export function createService({root,bindings={}}={}){
       check(r&&ids.includes(r.meta.library),'相似资产不可用')
       const match=dedup?.items.find(x=>x.meta.id===hit)
       check(!match||match.version===r.version,'相似记录已变更，请重新查重')
+      if(intake&&!reviewReasons.some(reason=>reason.assetId===hit))continue
       similar.push({id:hit,name:r.meta.name,library:r.meta.library,version:r.version,canUpdate:create&&(upload||(!attachment&&after.storage.mode==='managed'&&!after.entry))})
     }
     const nonce=randomUUID()
     const view={token:nonce,op:input.op,before:row?.meta??null,after,rel,warnings,expiresAt:new Date(Date.now()+PROPOSAL_TTL_MS).toISOString(),
       ...(attachment?{sourceFile:attachment.source,sourceDigest:attachment.digest}:{}),...normalized,classificationReason,relatedAssets:similar,...(alternativeLibrary?{alternativeLibrary}:{})}
-    if((intake&&!similar.length)||mode==='inbox'){
+    if((intake&&!reviewReasons.length)||mode==='inbox'){
       const next=structuredClone(state)
       const names=canonical([...resolveTags(next.tags,view,after.library,[]),...retained],lookup(next.tags))
       after.tags=names
@@ -629,6 +639,10 @@ export function createService({root,bindings={}}={}){
       return {...view,committed:true,receipt:result,before:null,after:{id,name:after.name,library:after.library,lifecycle:after.lifecycle}}
     }
     check(pending.size<100,'待确认提案过多')
+    if(!intake)reviewReasons.unshift(create
+      ?{code:'MANUAL_REVIEW',message:'当前新建流程需要人工确认'}
+      :{code:'EXISTING_ASSET',message:'变更已有资产需要人工确认',assetId:id,assetName:base.name})
+    Object.assign(view,{committed:false,reviewRequired:true,reviewReasons})
     const sessionId=!user&&typeof execMeta?.sessionId==='string'&&execMeta.sessionId.trim()?execMeta.sessionId.trim():undefined
     const parentSessionId=!user&&typeof execMeta?.parentSessionId==='string'&&execMeta.parentSessionId.trim()?execMeta.parentSessionId.trim():undefined
     const proposal={view,revision,attachment,version:row?.version,patch,withTags,agent:!user,retained,upload,...(sessionId?{sessionId}:{}),...(parentSessionId?{parentSessionId}:{})}
@@ -637,7 +651,7 @@ export function createService({root,bindings={}}={}){
     try{await persistPending()}catch(e){pending.delete(view.token);throw e}
     for(const id of uploadIds)drafts.delete(id)
     if(dedup)searches.delete(input.dedupToken)
-    if(upload)return {...ownerView(proposal,state),committed:false}
+    if(upload)return ownerView(proposal,state)
     if(user)return ownerView(proposal,state)
     const agentView={...view,before:null,after:{id,name:after.name,library:after.library,lifecycle:after.lifecycle}}
     delete agentView.sourceFile

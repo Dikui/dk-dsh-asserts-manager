@@ -564,6 +564,11 @@ export class Catalog {
     addExact('lifecycle', lifecycle, 'lifecycle')
     addExact('category', category, 'category')
     addExact('body_digest', input.bodyDigest, 'bodyDigest')
+    // Match before pagination: newer keyword matches must not displace a duplicate.
+    if (input.exactName !== undefined) {
+      where.push('trim(a.name) = trim(?) COLLATE NOCASE')
+      params.push(input.exactName)
+    }
 
     const tagMatch = words => {
       params.push(...words)

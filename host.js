@@ -163,7 +163,7 @@ const patchSchema = {
     source: {type: 'string', description: '来源说明（最多 2000 字符）'},
     notes: {type: 'string', description: '备注（最多 16000 字符）'},
     custom: {description: '自定义描述性元数据（任意 JSON 值）'},
-    relations: {type: 'array', description: '关联描述列表'},
+    relations: {type: 'array', description: '保存到资产的关联描述列表，例如 [{type:"related",id:"已有资产 ID"}]，关联本身不判重'},
     kind: {type: 'string', description: '资产类型说明'},
     lifecycle: {type: 'string', enum: ['inbox', 'active'], description: '仅手动审批模式新建时指定提案去向，默认 inbox。直写模式由全局策略决定，省略此字段。'},
   },
@@ -229,7 +229,7 @@ function agentTools(dispatch, ctx) {
       name: 'asset_plan',
       action: 'plan',
       keys: planKeys,
-      description: '提交资产元数据。新建需 library 和 patch.name，可用顶层 source_file 保存用户指定的工作区文本原件：review 待审批，inbox 直写草稿，active 校验标签、摘要、状态、来源、备注后直接正式入库，疑似重复转审批。其他操作需 id 和最新 version，均待审批。仅 committed:true 且有 receipt 表示已写入。',
+      description: '提交资产元数据。新建需 library 和 patch.name，可用顶层 source_file 保存用户指定的工作区文本原件：review 待审批，inbox 直写草稿，active 校验标签、摘要、状态、来源、备注后直接正式入库，同名或正文相同转审批，仅同源不拦截。其他操作需 id 和最新 version，均待审批。待审原因见 reviewReasons。仅 committed:true 且有 receipt 表示已写入。',
       parameters: {
         type: 'object',
         properties: {
@@ -239,7 +239,7 @@ function agentTools(dispatch, ctx) {
           patch: patchSchema,
           source_file: {type:'string',minLength:1,maxLength:4096,description:'仅 create：用户指定的本地工作区相对路径，UTF-8 .md/.markdown/.txt ≤4 MiB，原样复制为可检索正文；不与备选库同传'},
           library:{type:'string'},alternativeLibrary:{type:'string'},classificationReason:{type:'string',maxLength:1000},
-          relatedAssets:{...strings,description:'相似资产 ID'},existingTags:strings,
+          relatedAssets:{...strings,description:'相似候选 ID，不单独触发审批，不保存为关联；建立关联用 patch.relations'},existingTags:strings,
           candidateTags:{type:'array',items:{type:'object',additionalProperties:false,required:['name','reason'],properties:{name:{type:'string'},reason:{type:'string'}}}},
           dedupToken:{type:'string',description:'新建时若直接正式入库或目标库开启查重，必传 asset_search 返回的令牌。'},
           category: {type: 'string', maxLength: 256, description: '分类目录（仅新建时生效），斜杠分隔的小写短横线标识'},

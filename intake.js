@@ -362,8 +362,7 @@ export async function intake(ctx, dispatch, input) {
   const result = validateClassification(json, {libraries, library, fileName: basename(sourceFile)})
   const groups = deriveGroups(result)
   const dedup = await findDuplicates(dispatch, groups)
-  // groups 可能包含共用标签；只把实质相似项作为 relatedAssets 交给 plan，
-  // 同名/同来源的重复由 service 自行拦截。
+  // 相似候选只供参考；由服务独立检查同名和相同正文。
   const related = similarIds(dedup.items, result)
   const dedupToken = dedup.token
   if (!dedupToken) throw fail('跨库查重未返回有效令牌，无法继续', 'INTAKE_DEDUP_FAILED')
@@ -395,7 +394,7 @@ export async function intake(ctx, dispatch, input) {
     throw fail(`生成入库提案失败：${error?.message || '未知错误'}`, 'INTAKE_PLAN_FAILED')
   }
   if (planned && planned.committed === true) {
-    return {committed: true, receipt: planned.receipt}
+    return {committed: true, receipt: planned.receipt, ...(planned.warnings?.length ? {warnings: planned.warnings} : {})}
   }
   return planned
 }

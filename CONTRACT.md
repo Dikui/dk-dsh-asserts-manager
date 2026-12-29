@@ -7,6 +7,8 @@
 - Agent `asset_plan` 仅 `create` 接受顶层 `source_file`（≤4096 字符，解析后绝对路径也限 4096），不能带 `alternativeLibrary`。主机从本地 `exec.agent.session` 解析 `sandboxPolicy`，核对当前 `workingDirectory` 或会话头 cwd 与策略根相同，仅接受 workspace-write / danger-full-access。使用工作区相对路径，允许隐藏路径，不按目录名或工作区位置过滤。仅接受单链接普通文件、非经验库、UTF-8 `.md/.markdown/.txt`、非空且 ≤4 MiB。摘要和实际发布都按块读取。Agent 只拿到 `sourceDigest`，不返回主机绝对路径；owner 提案可见原路径。非新建操作无此入口。
 - `plan/create` 的 Agent 路径由用户设置的 `global.agentCreateMode` 决定，不读取会话事件，不接受 `requested` 身份。`review`（默认）只生成提案；`inbox` 强制写入草稿；`active` 强制正式入库。两种直写策略覆盖提交的合法 `patch.lifecycle`。仅用户可通过全局 `configure` 修改策略，旧 `allowAgentDirectInbox` 的 true/false 分别映射到 inbox/review，保存全局规则时改存新字段。
 - Agent 正式直写和用户发起的文本整理（`upload`）均要求跨库查重令牌和五要素，正常返回 `{committed:true,receipt,...}`，疑似重复（包括已有相同正文摘要）返回带 token 的待确认提案。仅 owner 的 `upload` 附文件重复项可选择只更新旧描述，保留原附件。手动操作和 `upload` 不受 Agent 策略影响。
+- 正式直写和 `upload` 按完整标题（忽略首尾空格和 ASCII 大小写）或正文 SHA-256 匹配，每项最多返回 5 个命中。相同来源、元数据关键词命中仅提示 `warnings`。顶层 `relatedAssets` 是候选 ID，不自动写入 `patch.relations`，也不单独触发审批。直写转审时仅真实命中可列入更新候选；手动审批仍可显式指定相似候选。
+- 新待审提案返回 `committed:false`、`reviewRequired:true` 和 `reviewReasons:[{code,message,assetId?,assetName?}]`。`TITLE_IDENTICAL`、`BODY_IDENTICAL` 分别列出命中资产，同一资产可有多项原因；`MANUAL_REVIEW` 表示手动新建审批，`EXISTING_ASSET` 表示已有资产变更。旧提案可能没有这些字段。
 
 ## 分工
 - Host 注册 `asset-manager` 和六个 `asset_*` 工具（`asset_catalog`、`asset_tags`、`asset_search`、`asset_read`、`asset_plan`、`asset_receipt`）。用户入口是 DSH owner 的同源 POST `/local-assets/api/dispatch`，除图片上传外接收 `{action,input}`（上限 2 MiB），不从客户端输入获取 actor。Web 复用 DSH 身份，允许远程浏览器，Origin 必须匹配服务协议、请求 Host 和监听端口；Desktop 代理仍限本机。资产路径始终位于 DSH 主机。除成功取图外返回 `{ok:true,result}` 或 `{ok:false,error:{code,message}}`。
