@@ -1,0 +1,231 @@
+// Large interview regression. Exercise registered tools, owner bridge, disk and SQLite;
+// only the Session policy and model are synthetic. Never read user assets or call a provider.
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
+import {link, mkdir, readFile, rename, symlink, writeFile} from 'node:fs/promises'
+import {join} from 'node:path'
+import {DatabaseSync} from 'node:sqlite'
+import {fixture, post} from './host-fixture.js'
+import {createService} from '../service.js'
+
+const hash = bytes => createHash('sha256').update(bytes).digest('hex')
+const patch = {name:'街区出行访谈',summary:'换乘体验归纳',source:'合成访谈记录',status:'未核实',notes:'要点是换乘时间波动'}
+const file = '访谈.md'
+const original = '\uFEFF# 开场记录\r\n'.padEnd(16381, '甲') + '越过分块边界🔎' + '乙'.repeat(600) +
+  '\r\n受访者：如果提前看到下一班车到站时间，我就可以少等几分钟。'.repeat(6650) + '\r\n最后一班蓝色电车'
+
+async function setup(t, mode='active') {
+  const {base, root, state, ctx} = await fixture(t)
+  const session = {header:{id:'test-text-session',cwd:base}}
+  const exec = {agent:{session}}
+  const services = {sandboxPolicy:{resolve(request){
+    assert.equal(request.session, session)
+    return {mode:'workspace-write',workspaceRoot:base}
+  }}}
+  ctx.get = key => services[key]
+  const tool = (name, args) => state.tools.get('asset_'+name).execute(args, exec)
+  async function owner(action,input={}) {
+    const {body} = await post(state,{action,input})
+    assert.ok(body.ok, body.error?.message)
+    return body.result
+  }
+  const {configVersion} = await owner('catalog')
+  await owner('configure',{configVersion,global:{agentCreateMode:mode}})
+  async function request(source_file=file) {
+    const {dedupToken} = await tool('search',{groups:['街区','换乘']})
+    return {op:'create',library:'market',source_file,patch,existingTags:['通勤观察'],dedupToken}
+  }
+  return {base, root, state, owner, services, tool, request}
+}
+
+test('the same large Markdown round-trips byte for byte through asset_plan and owner intake', async t => {
+  const {base, root, owner, tool, request} = await setup(t)
+  const sourceFile = join(base,file), bytes = Buffer.from(original)
+  assert.ok([...original].length >= 190000 && bytes.length >= 431*1024)
+  t.diagnostic(`synthetic Markdown: ${[...original].length} characters, ${bytes.length} bytes, SHA-256 ${hash(bytes)}`)
+  await writeFile(sourceFile,bytes)
+  const args = await request()
+  const {dedupToken, ...withoutDedup} = args
+  assert.ok(dedupToken)
+  await assert.rejects(tool('plan',withoutDedup), /查重/)
+  const result = await tool('plan',{...args,patch:{...patch,custom:{nested:['仅限自定义词']}}})
+  assert.equal(result.committed,true)
+  assert.equal(result.after.lifecycle,'active')
+  assert.equal(result.sourceDigest,hash(bytes))
+  assert.ok(!JSON.stringify(result).includes(base))
+  const {id,rel,indexed} = result.receipt
+  assert.equal(indexed,true)
+  const receiptFor = ({token}) => tool('receipt',{token})
+  assert.deepEqual(await receiptFor(result),result.receipt)
+  assert.ok((await readFile(join(root,rel,'content',file))).equals(bytes))
+  let offset=0, text=''
+  do {
+    const page = await tool('read',{id,content:true,offset})
+    assert.equal(page.health,'ok')
+    assert.equal(page.sha256,hash(bytes))
+    assert.equal(page.totalBytes,bytes.length)
+    assert.ok(Buffer.byteLength(page.text)<=16384)
+    text+=page.text
+    offset=page.nextOffset
+    if(offset!==null)assert.equal(offset,Buffer.byteLength(text))
+  } while(offset!==null)
+  assert.ok(Buffer.from(text).equals(bytes))
+  await assert.rejects(tool('read',{id,content:true,offset:1}),/nextOffset/)
+  await assert.rejects(tool('read',{id,content:true,limit:3}),/limit/)
+  for(const q of ['换乘体验归纳','通勤观察','换乘时间波动','越过分块边界🔎','甲甲越过分块边界🔎'+'乙'.repeat(550),'开场记录 蓝色电车']) {
+    assert.equal((await tool('search',{q})).items[0]?.meta.id,id)
+  }
+  assert.equal((await tool('search',{q:'仅限自定义词'})).total,0)
+  assert.equal((await owner('search',{q:'仅限自定义词'})).total,1)
+  const duplicate=await tool('plan',{...await request(),patch:{...patch,name:'另一份材料',source:'不同出处'}})
+  assert.ok(duplicate.token&&!duplicate.committed)
+  assert.equal(duplicate.relatedAssets[0].id,id)
+  assert.equal(duplicate.relatedAssets[0].canUpdate,false)
+  await assert.rejects(receiptFor(duplicate),/确认/)
+
+  // Separate empty library, same source. A real second import in the first library would need review.
+  const ui=await setup(t,'review')
+  let prompt
+  ui.services.agentDefaultModel={currentSelection:()=>({provider:'fixture',model:'fixture'})}
+  ui.services.llm={prepareCall:async config=>({config,async *stream(options){
+    prompt=options.messages[0].content[0].text
+    yield {type:'text-delta',text:JSON.stringify({...patch,library:'market',existingTags:['通勤观察'],groups:['街区','出行'],classificationReason:'用户访谈'})}
+    yield {type:'finish',reason:{kind:'stop'}}
+  }})}
+  const saved=await ui.owner('intake',{sourceFile,library:'market'})
+  assert.ok(saved.committed&&saved.receipt.indexed)
+  assert.ok(prompt.length<40000 && prompt.includes('分段节选') && prompt.includes('开场记录') && prompt.includes('蓝色电车'))
+  assert.ok(!prompt.includes(base) && !prompt.includes('越过分块边界'))
+  assert.ok((await readFile(join(ui.root,saved.receipt.rel,'content',file))).equals(bytes))
+  assert.equal((await ui.tool('search',{q:'越过分块边界'})).total,1)
+  assert.equal(hash((await ui.owner('read',{id:saved.receipt.id,content:true})).text),hash(bytes))
+})
+
+test('workspace import fails closed on forged roots, unsafe files, secrets outside the sample and oversize', async t => {
+  const {base,root,state,tool,request,services,owner}=await setup(t)
+  const args=await request()
+  await writeFile(join(base,file),'示例')
+  await symlink(join(base,file),join(base,'link.txt'))
+  await mkdir(join(base,'sub'))
+  await symlink(base,join(base,'sub','up'))
+  await link(join(base,file),join(base,'hard.txt'))
+  await writeFile(join(root,'copy.md'),'库内文本')
+  await writeFile(join(base,'bad.txt'),Buffer.from([0xff]))
+  await writeFile(join(base,'binary.md'),'\0binary')
+  await writeFile(join(base,'large.md'),Buffer.alloc(4*1024**2+1,65))
+  const password = 'fake'
+  await writeFile(join(base,'unsafe.md'),original.replace('越过分块边界',` password: ${password} `))
+  const plan=state.tools.get('asset_plan')
+  await assert.rejects(plan.execute(args),/本地 DSH/)
+  await assert.rejects(plan.execute(args,{host:{id:'remote'},agent:{session:{header:{cwd:base}}}}),/本地 DSH/)
+  await assert.rejects(tool('plan',{...args,workspace:base}),/不支持/)
+  for(const source_file of ['../a.md','sub/../a.md','/tmp/a.md','.hidden/a.md','assets/copy.md','link.txt','sub/up/unsafe.md','hard.txt','bad.txt','binary.md','large.md','unsafe.md','demo.zip','',null]) {
+    await assert.rejects(tool('plan',{...args,source_file}),/工作区|链接|UTF-8|敏感|超过|资产目录/)
+  }
+  await assert.rejects(tool('plan',{...args,patch:{...patch,entry:'content/foo'}}),/仅能/)
+  services.sandboxPolicy={resolve:()=>({mode:'danger-full-access',workspaceRoot:root})}
+  await assert.rejects(tool('plan',args),/工作区/)
+  services.sandboxPolicy={resolve:()=>({mode:'read-only',workspaceRoot:base})}
+  await assert.rejects(tool('plan',args),/可写/)
+  delete services.sandboxPolicy
+  await assert.rejects(tool('plan',args),/可写/)
+  assert.equal((await tool('search',{})).total,0)
+  assert.deepEqual((await owner('catalog')).pending,[])
+})
+
+test('review binds original bytes and rejects a replaced parent even with identical bytes',async t=>{
+  const {base,tool,owner,request,state}=await setup(t,'review')
+  const dir=join(base,'input'), path=join(dir,'test.md')
+  await mkdir(dir);await writeFile(path,'unchanged')
+  const proposal=await tool('plan',await request('input/test.md'))
+  assert.ok(!proposal.committed&&proposal.token)
+  assert.equal((await owner('catalog')).pending[0].sourceFile,path)
+  const {token}=proposal
+  const commit=()=>post(state,{action:'commit',input:{token}})
+  await writeFile(path,'changed')
+  assert.equal((await commit()).body.ok,false)
+  await writeFile(path,'unchanged')
+  await rename(dir,dir+'-original');await symlink(dir+'-original',dir)
+  assert.equal((await commit()).body.ok,false)
+  assert.equal((await tool('search',{})).total,0)
+})
+
+test('review survives a restart and only owner confirmation publishes the proposed file',async t=>{
+  const {base,root,tool,request}=await setup(t,'review')
+  await writeFile(join(base,file),'这是重启后核对的原文')
+  const {token}=await tool('plan',await request())
+  const reopened=createService({root})
+  try{
+    await assert.rejects(reopened('commit',{token}),/确认/)
+    const {id,indexed}=await reopened('commit',{token},'user')
+    assert.ok(indexed)
+    assert.equal((await reopened('read',{id,content:true})).text,'这是重启后核对的原文')
+  }finally{await reopened.close()}
+})
+
+test('legacy files with sensitive, non-text or oversized bodies keep metadata but are not searchable by body',async t=>{
+  const {base,owner,tool}=await setup(t)
+  const marker='synthetic-marker'
+  const sensitive='x'.repeat(300000)+'\n'+JSON.stringify({password:marker})
+  for(const [name,body] of [['manual.txt',sensitive],['other.bin','\0'+marker],['huge.txt',marker+'x'.repeat(4*1024**2)]]){
+    const sourceFile=join(base,name)
+    await writeFile(sourceFile,body)
+    const {token}=await owner('plan',{op:'create',library:'ideas',sourceFile,patch:{name,notes:'保留描述'}})
+    const {id}=await owner('commit',{token})
+    await assert.rejects(tool('read',{id,content:true}))
+  }
+  assert.equal((await tool('search',{q:'保留描述'})).total,3)
+  assert.equal((await tool('search',{q:marker})).total,0)
+  assert.equal((await owner('search',{q:marker})).total,0)
+})
+
+test('inbox keeps a 4 MiB file; adding an attachment on update is forbidden',async t=>{
+  const {base,tool,request}=await setup(t,'inbox')
+  const bytes=Buffer.alloc(4*1024**2,65)
+  await writeFile(join(base,file),bytes)
+  const saved=await tool('plan',await request())
+  assert.ok(saved.committed&&saved.receipt.indexed)
+  assert.equal(saved.after.lifecycle,'inbox')
+  const {id}=saved.receipt
+  const page=await tool('read',{id,content:true,offset:bytes.length-4})
+  assert.equal(page.text,'AAAA');assert.equal(page.nextOffset,null)
+  assert.equal(page.sha256,hash(bytes))
+  const update={op:'update',id,version:page.version,patch:{notes:'新备注'}}
+  await assert.rejects(tool('plan',{...update,source_file:file}),/新建/)
+  const proposal=await tool('plan',update)
+  assert.ok(proposal.token&&!proposal.committed)
+})
+
+test('legacy managed text is discovered after idempotent v4 cache replacement without rewriting manifests or state',async t=>{
+  const {base,root,owner}=await setup(t)
+  const sourceFile=join(base,'old.txt')
+  await writeFile(sourceFile,'遗留正文关键句')
+  const {token}=await owner('plan',{op:'create',library:'ideas',patch:{name:'历史资产',notes:'旧笔记'},sourceFile})
+  const {rel,id}=await owner('commit',{token})
+  const paths=[join(root,rel,'asset.yaml'),join(root,rel,'content','old.txt'),...['catalog','tags','pending'].map(n=>join(root,'.system',n+'.json'))]
+  const snapshot=()=>Promise.all(paths.map(async p=>hash(await readFile(p))))
+  const before=await snapshot()
+  const db=new DatabaseSync(join(root,'.cache','catalog.sqlite'))
+  try{db.exec('DROP TABLE bodies; DROP INDEX idx_assets_digest; ALTER TABLE assets DROP COLUMN body_digest; PRAGMA user_version=4')}finally{db.close()}
+  const reopened=createService({root})
+  try{
+    for(let i=0;i<2;i++){
+      assert.equal((await reopened('search',{q:'旧笔记 遗留正文关键句'})).items[0]?.meta.id,id)
+      assert.deepEqual(await reopened('rebuild',{},'user'),{count:1,issues:[]})
+      assert.deepEqual(await snapshot(),before)
+    }
+  }finally{await reopened.close()}
+})
+
+test('metadata above the old JSON and YAML limits can be approved, but remains bounded',async t=>{
+  const {tool,owner,request}=await setup(t,'review')
+  const {source_file,...args}=await request()
+  const build=n=>({...args,patch:{...patch,custom:{value:'x'.repeat(n)}}})
+  await assert.rejects(tool('plan',build(2*1024**2)),/元数据过大/)
+  const n=1024**2+128
+  const {token}=await tool('plan',build(n))
+  const {id,indexed}=await owner('commit',{token})
+  assert.ok(indexed)
+  assert.equal((await tool('read',{id})).meta.custom.value.length,n)
+})

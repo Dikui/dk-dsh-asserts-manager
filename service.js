@@ -3,6 +3,7 @@ import {basename,join,isAbsolute,resolve,parse} from 'node:path'
 import {constants as fs} from 'node:fs'
 import {lstat,realpath,mkdir,open,readdir} from 'node:fs/promises'
 import {Catalog} from './catalog.js'
+import {readSource,workspaceFile,canIndexText} from './text-source.js'
 import {coverOf,editVisuals,validateVisuals,photos,validId} from './visuals.js'
 import {imagesEnabled,processImage,renderImage} from './images.js'
 import {stageImage,discardImages,pruneImages,recoverImages,imageBytes} from './store.js'
@@ -144,8 +145,23 @@ function patchMeta(base,patch,create){
   const s=m.storage
   check(s && (s.mode==='managed' || (s.mode==='reference'&&slug(s.root)&&safe(s.path))),'存储模式或引用路径无效')
   if(m.entry!==undefined) check(safe(m.entry),'入口无效')
-  check(Buffer.byteLength(JSON.stringify(m))<128*1024,'元数据过大')
   return m
+}
+
+function checkMetaSize(meta){
+  check(Buffer.byteLength(JSON.stringify(meta))<=2*1024**2,'元数据过大（最多 2 MiB，请将正文作为原件导入）')
+}
+
+const MAX_PAGE_BYTES=256*1024
+function contentPage(text, {offset=0,limit}, user){
+  const bytes=Buffer.from(text)
+  if(limit===undefined)limit=user?bytes.length:bytes.length>MAX_PAGE_BYTES?16*1024:MAX_PAGE_BYTES
+  else check(Number.isSafeInteger(limit)&&limit>=4&&limit<=MAX_PAGE_BYTES,'正文 limit 必须为 4～262144 字节')
+  const continuation=i=>(bytes[i]&0xc0)===0x80
+  check(Number.isSafeInteger(offset)&&offset>=0&&offset<=bytes.length&&!continuation(offset),'请使用返回的 nextOffset 续读')
+  let end=Math.min(bytes.length,offset+limit)
+  while(continuation(end))end--
+  return {text:bytes.toString('utf8',offset,end),totalBytes:bytes.length,sha256:digest(bytes),nextOffset:end<bytes.length?end:null}
 }
 
 function required(after,lib,evidence){
@@ -460,6 +476,7 @@ export function createService({root,bindings={}}={}){
       }
       else check(!catalog.get(after.id),'资产 ID 已存在')
       validateVisuals(after)
+      checkMetaSize(after)
       if(action==='preview')return {...view,after,rel}
       required(after,dest,p.attachment?.evidence)
       const {revision:latest}=await readConfig(root);check(latest===revision,'规范已更新')
@@ -484,7 +501,13 @@ export function createService({root,bindings={}}={}){
     const lib=requireLibrary(create?(input.library??input.patch?.library):row.meta.library)
     if(action==='read'){
       row.meta.tags=project(row.meta.tags)
-      if(input.content){check(!row.meta.evidence && !row.rel.startsWith('experience/') && (user||row.meta.storage.mode==='managed'),'原件或外部内容不可通过此入口读取');row.text=await readEntry(root,row,bindings)}
+      check(input.content===true||(input.offset===undefined&&input.limit===undefined),'正文分页需要 content:true')
+      if(input.content){
+        check(!row.meta.evidence && !row.rel.startsWith('experience/') && (user||row.meta.storage.mode==='managed'),'原件或外部内容不可通过此入口读取')
+        const body=await readEntry(root,row,bindings)
+        if(!user&&Buffer.byteLength(body)>MAX_PAGE_BYTES)check(canIndexText(basename(row.meta.entry),body),'大文件不是安全的普通文本')
+        Object.assign(row,contentPage(body,input,user))
+      }
       if(!user){delete row.meta.visuals;delete row.rel;delete row.meta.evidence;delete row.meta.storage}
       return row
     }
@@ -493,6 +516,8 @@ export function createService({root,bindings={}}={}){
     check(create||row.version===input.version,'资产已修改，请重新读取')
     const promoteEvidence=user&&input.op==='promote'&&lib.id==='experience'&&!row.meta.evidence&&!!input.evidence&&!!input.sourceFile
     check(!input.sourceFile || upload || (user&&(create||promoteEvidence)),'文件导入仅限用户新建或经验库草稿转正补附日志 ZIP')
+    const agentFile=Object.hasOwn(input,'source_file')
+    if(agentFile)check(actor==='agent'&&create&&lib.id!=='experience'&&!input.evidence&&!input.sourceFile,'工作区文本仅限 Agent 在非经验库新建时导入')
     check(!input.evidence || (input.sourceFile&&lib.id==='experience'&&(create||(input.op==='promote'&&!row.meta.evidence))),'请选择经验库和日志包')
     if(promoteEvidence)check(!row.meta.entry,'已有入口文件的草稿不能附加受限证据')
     const now=new Date().toISOString(), id=create?randomUUID():row.meta.id
@@ -509,7 +534,7 @@ export function createService({root,bindings={}}={}){
     if(create)patch.library=lib.id
     if(!user)check(!('storage' in patch||'entry' in patch),'Agent 仅能新建描述')
     const {alternativeLibrary,classificationReason='',relatedAssets=[]}=input
-    if(alternativeLibrary!==undefined){check(create&&alternativeLibrary!==lib.id&&!input.sourceFile,'备选库无效');requireLibrary(alternativeLibrary)}
+    if(alternativeLibrary!==undefined){check(create&&alternativeLibrary!==lib.id&&!input.sourceFile&&!agentFile,'备选库无效');requireLibrary(alternativeLibrary)}
     check(text(classificationReason,1000)&&Array.isArray(relatedAssets)&&relatedAssets.length<=20,'分类说明或相似记录无效')
     const withTags=create||Object.hasOwn(patch,'tags')||input.existingTags!==undefined||input.candidateTags!==undefined
     const normalized=normalizePlan(input,vocabulary,user?64:policy(lib,usedTagCount).tagPolicy.effectiveMax)
@@ -547,18 +572,29 @@ export function createService({root,bindings={}}={}){
     const rel=create?[lib.id,category,id].filter(Boolean).join('/'):row.rel
     const warnings=[]
     let attachment
-    if(input.sourceFile){
+    if(agentFile||input.sourceFile){
       check(after.storage.mode==='managed','外部引用不可附加导入文件')
-      attachment=await sourceInfo(input.sourceFile,!!input.evidence)
-      if(upload)check(input.expectedDigest===attachment.digest,'文件内容已变化，请重新整理')
+      if(agentFile||upload){
+        const workspace=agentFile?execMeta?.workspace:undefined
+        const source=agentFile?workspaceFile(workspace,input.source_file,root):input.sourceFile
+        const {name,digest}=await readSource(source,false,workspace)
+        if(upload)check(input.expectedDigest===digest,'文件内容已变化，请重新整理')
+        attachment={source,name,digest,evidence:false,textOnly:true}
+      }else attachment=await sourceInfo(input.sourceFile,!!input.evidence)
       if(input.evidence){delete after.entry;warnings.push('原始 ZIP 受限，仅检查目录与缺件标记，不能证明完整。')}
       else after.entry=`content/${attachment.name}`
     }
+    checkMetaSize(after)
     const similar=[]
     const hits=new Set(relatedAssets.map(x=>typeof x==='string'?x:x?.id))
     if(create&&(intake||lib.dedup.enabled)){
-      for(const r of catalog.search({q:after.name,allowedLibraries:ids,discoveryOnly:!user,limit:5}).items)hits.add(r.meta.id)
+      for(const r of catalog.search({q:after.name,allowedLibraries:ids,discoveryOnly:!user,metadataOnly:true,limit:5}).items)hits.add(r.meta.id)
       if(hits.size>relatedAssets.length)warnings.push('可能存在同名资产，请先核对。')
+      if(attachment?.textOnly){
+        const matches=catalog.search({bodyDigest:attachment.digest,allowedLibraries:ids,limit:5})
+        for(const r of matches.items)hits.add(r.meta.id)
+        if(matches.total)warnings.push('已有相同 SHA-256 的正文，请核对是否重复。')
+      }
       if(intake){
         const prior=hits.size
         for(const r of catalog.search({source:after.source,allowedLibraries:ids,limit:5}).items)hits.add(r.meta.id)
@@ -581,6 +617,7 @@ export function createService({root,bindings={}}={}){
       const names=canonical([...resolveTags(next.tags,view,after.library,[]),...retained],lookup(next.tags))
       after.tags=names
       check(after.tags.length<=64,'标签超过 64 个')
+      checkMetaSize(after)
       required(after,lib,undefined)
       const {revision:latest}=await readConfig(root);check(latest===revision,'规范已更新')
       await publishWithTags(root,{rel,meta:after,version:undefined,attachment},state,next)
@@ -588,6 +625,7 @@ export function createService({root,bindings={}}={}){
       receipts.set(view.token,{library:after.library,result});if(receipts.size>256)receipts.delete(receipts.keys().next().value)
       try{await refresh(c,revision);result.indexed=catalog.get(after.id)?.rel===rel}catch{indexedRevision=undefined}
       if(dedup)searches.delete(input.dedupToken)
+      if(agentFile)delete view.sourceFile
       return {...view,committed:true,receipt:result,before:null,after:{id,name:after.name,library:after.library,lifecycle:after.lifecycle}}
     }
     check(pending.size<100,'待确认提案过多')
@@ -601,11 +639,13 @@ export function createService({root,bindings={}}={}){
     if(dedup)searches.delete(input.dedupToken)
     if(upload)return {...ownerView(proposal,state),committed:false}
     if(user)return ownerView(proposal,state)
-    return {...view,before:null,after:{id,name:after.name,library:after.library,lifecycle:after.lifecycle}}
+    const agentView={...view,before:null,after:{id,name:after.name,library:after.library,lifecycle:after.lifecycle}}
+    delete agentView.sourceFile
+    return agentView
   }
   function dispatch(action,input={},actor='agent',execMeta){
     const args=structuredClone(input)
-    const meta=execMeta&&typeof execMeta==='object'?{sessionId:execMeta.sessionId,parentSessionId:execMeta.parentSessionId}:undefined
+    const meta=execMeta&&typeof execMeta==='object'?{sessionId:execMeta.sessionId,parentSessionId:execMeta.parentSessionId,workspace:execMeta.workspace}:undefined
     const task=queue.then(()=>serializeRoot(root,()=>run(action,args,actor,meta))).then(v=>structuredClone(v))
     queue=task.catch(()=>{});return task
   }

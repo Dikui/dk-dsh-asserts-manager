@@ -224,7 +224,7 @@ test('misuse: symlink, hard-link, binary, non-UTF-8 and oversized files are reje
   await writeFile(empty, ' \n\t ', 'utf8')
   await assert.rejects(intake(makeCtx('{}').ctx, makeDispatch().dispatch, {sourceFile: empty}), e => e.code === 'INTAKE_UNSUPPORTED_SOURCE')
   const big = join(base, 'big.txt')
-  await writeFile(big, Buffer.alloc(256 * 1024 + 1, 0x61))
+  await writeFile(big, Buffer.alloc(4 * 1024 ** 2 + 1, 0x61))
   await assert.rejects(intake(makeCtx('{}').ctx, makeDispatch().dispatch, {sourceFile: big}), e => e.code === 'INTAKE_UNSUPPORTED_SOURCE')
 })
 
@@ -342,15 +342,12 @@ test('real createService: first intake commits, second identical file returns a 
   assert.equal(secondResult.after.name, '离线知识助手')
   assert.ok(Array.isArray(secondResult.relatedAssets) && secondResult.relatedAssets.some(a => a.id === firstResult.receipt.id))
 
-  // 不同标题/来源但同一内容再入库：只有 relatedAssets 能让我们拿到待确认 token
+  // 即使标题和来源都变了，相同 SHA-256 仍须确认。
   const third = join(base, '离线知识助手-第三份.md')
   await writeFile(third, text, 'utf8')
   const {ctx: ctxThree} = makeCtx(JSON.stringify({...modelJson2, name: '编辑器插件设想', source: '访谈记录', existingTags: ['AI'], candidateTags: [{name: '编辑器', reason: '插件设想'}, {name: '效率工具', reason: '效率用途'}], groups: ['离线知识', '资料整理']}))
   const thirdResult = await intake(ctxThree, dispatch, {sourceFile: third})
-  if (thirdResult.committed) {
-    // 若 service 的相似判定未返回待确认 token，至少不应误归入同名资产
-    assert.notEqual(thirdResult.receipt.rel, firstResult.receipt.rel)
-  } else {
-    assert.equal(typeof thirdResult.token, 'string')
-  }
+  assert.equal(thirdResult.committed, false)
+  assert.equal(typeof thirdResult.token, 'string')
+  assert.ok(thirdResult.warnings.some(w => w.includes('SHA-256')))
 })

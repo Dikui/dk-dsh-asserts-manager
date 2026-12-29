@@ -1,13 +1,15 @@
-import {randomBytes} from 'node:crypto'
+import {createHash, randomBytes} from 'node:crypto'
 import {lstatSync} from 'node:fs'
 import {chmod, lstat, mkdir, readdir, realpath, rename, unlink} from 'node:fs/promises'
 import path from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
-import {load} from './store.js'
+import {load, readEntry, StoreError} from './store.js'
+import {canIndexText} from './text-source.js'
 import {key} from './tags.js'
 
 const DB_FILE = 'catalog.sqlite'
-const SCHEMA_VERSION = 4
+const SCHEMA_VERSION = 5
+const CHUNK = 16384, OVERLAP = 512
 const MAX_DEPTH = 32
 const SIDE_CARS = ['-journal', '-wal', '-shm']
 
@@ -58,6 +60,18 @@ async function removeStaleSidecars(dbFile) {
   }
 }
 
+async function indexableBody(root, row) {
+  const {meta, health} = row
+  if (health !== 'ok' || meta.storage.mode !== 'managed' || !meta.entry || meta.evidence || meta.library === 'experience') return
+  try {
+    const body = await readEntry(root, row)
+    if (canIndexText(path.basename(meta.entry), body)) return body
+  } catch (error) {
+    // Unreadable, binary and oversized legacy attachments must not hide their metadata.
+    if (!(error instanceof StoreError)) throw error
+  }
+}
+
 async function writeIndex(root, rows, issues) {
   const cacheDir = await ensureCacheDir(root)
   const dbFile = path.join(cacheDir, DB_FILE)
@@ -71,6 +85,7 @@ async function writeIndex(root, rows, issues) {
   let db
   try {
     db = new DatabaseSync(tmpFile)
+    await chmod(tmpFile, 0o600) // The cache will include plaintext; restrict it before inserting anything.
     db.exec('PRAGMA journal_mode = OFF')
     db.exec('PRAGMA synchronous = OFF')
     db.exec(`
@@ -89,12 +104,18 @@ async function writeIndex(root, rows, issues) {
         notes TEXT,
         search_text TEXT NOT NULL,
         discovery_text TEXT NOT NULL,
+        body_digest TEXT,
         updated_at TEXT,
         health TEXT NOT NULL
       );
       CREATE INDEX idx_assets_id ON assets(id);
       CREATE INDEX idx_assets_library ON assets(library);
       CREATE INDEX idx_assets_updated_at ON assets(updated_at);
+      CREATE INDEX idx_assets_digest ON assets(body_digest);
+      CREATE TABLE bodies (
+        rel TEXT NOT NULL, seq INTEGER NOT NULL, chunk TEXT NOT NULL, tail TEXT NOT NULL,
+        PRIMARY KEY (rel, seq)
+      ) WITHOUT ROWID;
       CREATE TABLE tags (
         rel TEXT NOT NULL,
         tag TEXT NOT NULL,
@@ -108,8 +129,9 @@ async function writeIndex(root, rows, issues) {
       PRAGMA user_version = ${SCHEMA_VERSION};
     `)
     const insertAsset = db.prepare(`INSERT INTO assets
-      (rel, id, version, meta, library, category, lifecycle, status, source, name, summary, notes, search_text, discovery_text, updated_at, health)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+      (rel, id, version, meta, library, category, lifecycle, status, source, name, summary, notes, search_text, discovery_text, updated_at, health, body_digest)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    const insertBody = db.prepare('INSERT INTO bodies VALUES (?, ?, ?, ?)')
     const insertTag = db.prepare('INSERT OR IGNORE INTO tags (rel, tag) VALUES (?, ?)')
     const insertIssue = db.prepare('INSERT INTO issues (rel, reason) VALUES (?, ?)')
     db.exec('BEGIN')
@@ -127,6 +149,17 @@ async function writeIndex(root, rows, issues) {
           }
         }
         const category = rel.split('/').slice(1, -1).join('/')
+        const body = await indexableBody(root, row)
+        if (body) {
+          const folded = body.toLowerCase()
+          // Keep complete code points at both boundaries. The tail covers phrases spanning chunks.
+          const boundary = i => /[\udc00-\udfff]/.test(folded.charAt(i)) ? i - 1 : i
+          for (let start = 0; start < folded.length;) {
+            const end = boundary(start + CHUNK)
+            insertBody.run(rel, start, folded.slice(start, end), folded.slice(end, boundary(end + OVERLAP)))
+            start = end
+          }
+        }
         insertAsset.run(
           rel,
           meta.id,
@@ -144,6 +177,7 @@ async function writeIndex(root, rows, issues) {
           buildSearchText({name:meta.name,summary:meta.summary,notes:meta.notes,status:meta.status,source:meta.source}, category),
           scalar(meta.updated_at),
           health,
+          body === undefined ? null : createHash('sha256').update(body).digest('hex'),
         )
         for (const tag of tagsOf(meta)) {
           const folded = key(tag)
@@ -158,7 +192,6 @@ async function writeIndex(root, rows, issues) {
     }
     db.close()
     db = undefined
-    try { await chmod(tmpFile, 0o600) } catch { /* best effort */ }
     await removeStaleSidecars(dbFile)
     // rename(2) replaces the directory entry itself. It never follows a symlink
     // at the destination, so an attacker-placed link cannot redirect this write.
@@ -192,8 +225,8 @@ function customText(value, out, depth = 0) {
   }
 }
 
-// Only descriptive metadata is indexed. Evidence, relations, storage paths and
-// raw attachment contents are deliberately excluded.
+// Owner search includes custom values. Discovery passes only its explicit fields;
+// visible tags and eligible managed bodies are matched separately.
 function buildSearchText(meta, category) {
   const parts = []
   const add = value => {
@@ -530,6 +563,7 @@ export class Catalog {
     addExact('source', source, 'source')
     addExact('lifecycle', lifecycle, 'lifecycle')
     addExact('category', category, 'category')
+    addExact('body_digest', input.bodyDigest, 'bodyDigest')
 
     const tagMatch = words => {
       params.push(...words)
@@ -537,7 +571,14 @@ export class Catalog {
     }
     const matchText = token => {
       params.push(`%${escapeLike(token)}%`)
-      const text = input.discoveryOnly ? "a.discovery_text LIKE ? ESCAPE '\\'" : "a.search_text LIKE ? ESCAPE '\\'"
+      let text = input.discoveryOnly ? "a.discovery_text LIKE ? ESCAPE '\\'" : "a.search_text LIKE ? ESCAPE '\\'"
+      if (!input.metadataOnly) {
+        params.push(token)
+        const body = token.length <= OVERLAP
+          ? 'EXISTS (SELECT 1 FROM bodies b WHERE b.rel=a.rel AND instr(b.chunk || b.tail, ?) > 0)'
+          : "instr((SELECT group_concat(b.chunk, '' ORDER BY b.seq) FROM bodies b WHERE b.rel=a.rel), ?) > 0"
+        text = `(${text} OR ${body})`
+      }
       const words = input.expand?.(token,true)
       return words?.length ? `(${text} OR ${tagMatch(words)})` : text
     }

@@ -9,8 +9,8 @@ import {createModes} from './rules.js'
 import {validateVisuals, validId, photos, imageLimit} from './visuals.js'
 
 // Hard limits are intentionally small enough to bound memory use on every read.
-export const MAX_ENTRY_BYTES = 256 * 1024
-export const MAX_META_BYTES = 1024 * 1024
+export const MAX_ENTRY_BYTES = 4 * 1024 * 1024
+export const MAX_META_BYTES = 4 * 1024 * 1024
 export const MAX_CONFIG_BYTES = 1024 * 1024
 export const MAX_EVIDENCE_BYTES = 128 * 1024 * 1024
 
@@ -422,7 +422,7 @@ async function ensureSystemDirs(rootDir) {
  * Read a regular, single-link, non-symlink file with a hard byte ceiling.
  * The open file descriptor is checked again against lstat to narrow races.
  */
-async function readRegularBytes(file, maxBytes, {label, baseDir} = {}) {
+async function readRegularBytes(file, maxBytes, {label, baseDir, hash} = {}) {
   let before
   try {
     before = await lstat(file, {bigint: true})
@@ -459,6 +459,7 @@ async function readRegularBytes(file, maxBytes, {label, baseDir} = {}) {
       if (!rel || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
         fail('STORE_UNSAFE', `${label ?? '文件'} 越出允许目录`)
       }
+      if (hash && actual !== file) fail('STORE_UNSAFE', '文本源路径含链接或已变化')
     }
     const chunks = []
     const buffer = Buffer.allocUnsafe(64 * 1024)
@@ -468,6 +469,7 @@ async function readRegularBytes(file, maxBytes, {label, baseDir} = {}) {
       if (bytesRead === 0) break
       total += bytesRead
       if (total > maxBytes) fail('STORE_TOO_LARGE', `${label ?? '文件'} 超过读取上限`)
+      hash?.update(buffer.subarray(0, bytesRead))
       chunks.push(Buffer.from(buffer.subarray(0, bytesRead)))
     }
     const last = await handle.stat({bigint: true})
@@ -475,6 +477,7 @@ async function readRegularBytes(file, maxBytes, {label, baseDir} = {}) {
         last.size !== first.size || last.mtimeNs !== first.mtimeNs || BigInt(total) !== first.size) {
       fail('STORE_CONFLICT', `${label ?? '文件'} 在读取期间发生变化`)
     }
+    if (hash) await verifySourcePath(file, last)
     return Buffer.concat(chunks, total)
   } catch (error) {
     if (error instanceof StoreError) throw error
@@ -484,10 +487,23 @@ async function readRegularBytes(file, maxBytes, {label, baseDir} = {}) {
   }
 }
 
-function decodeText(bytes) {
+async function verifySourcePath(file, opened) {
+  const current = await lstat(file, {bigint: true})
+  if (current.dev !== opened.dev || current.ino !== opened.ino || await realpath(file) !== file) {
+    fail('STORE_UNSAFE', '文本源路径含链接或已变化')
+  }
+}
+
+export async function readSourceBytes(file, baseDir) {
+  const hash = createHash('sha256')
+  const bytes = await readRegularBytes(file, MAX_ENTRY_BYTES, {label: '源文件', baseDir, hash})
+  return {bytes, digest: hash.digest('hex')}
+}
+
+function decodeText(bytes, preserveBOM = false) {
   if (bytes.includes(0)) fail('STORE_VALIDATION', '入口不是文本（含 NUL 字节）')
   try {
-    return new TextDecoder('utf-8', {fatal: true}).decode(bytes)
+    return new TextDecoder('utf-8', {fatal: true, ignoreBOM: preserveBOM}).decode(bytes)
   } catch (error) {
     fail('STORE_VALIDATION', '入口不是有效的 UTF-8 文本', {cause: error})
   }
@@ -514,8 +530,9 @@ function validateAttachment(attachment) {
   if (!isPlainObject(attachment)) fail('STORE_VALIDATION', 'attachment 必须是对象')
   const keys = Object.keys(attachment).sort()
   const wanted = ['digest', 'evidence', 'name', 'source']
+  if (attachment.textOnly === true && attachment.evidence === false) wanted.push('textOnly')
   if (keys.length !== wanted.length || keys.some((key, i) => key !== wanted[i])) {
-    fail('STORE_VALIDATION', 'attachment 必须且只能含 source、name、digest、evidence')
+    fail('STORE_VALIDATION', 'attachment 必须含 source、name、digest、evidence；仅普通文本可指定 textOnly:true')
   }
   const {source, name, digest, evidence} = attachment
   if (typeof source !== 'string' || !isAbsolute(source) || source.includes('\0')) {
@@ -530,10 +547,12 @@ function validateAttachment(attachment) {
     fail('STORE_VALIDATION', 'attachment.digest 必须是 SHA-256 十六进制值')
   }
   if (typeof evidence !== 'boolean') fail('STORE_VALIDATION', 'attachment.evidence 必须是布尔值')
-  return {source, name, digest: digest.toLowerCase(), evidence}
+  return {source, name, digest: digest.toLowerCase(), evidence, textOnly: attachment.textOnly === true}
 }
 
-async function copyVerifiedSource(source, destination, expectedDigest, maxBytes) {
+async function copyVerifiedSource(attachment, destination) {
+  const {source, digest: expectedDigest, textOnly, evidence} = attachment
+  const maxBytes = evidence ? MAX_EVIDENCE_BYTES : textOnly ? MAX_ENTRY_BYTES : undefined
   let before
   try {
     before = await lstat(source, {bigint: true})
@@ -560,6 +579,7 @@ async function copyVerifiedSource(source, destination, expectedDigest, maxBytes)
     if (first.dev !== before.dev || first.ino !== before.ino || first.size !== before.size) {
       fail('STORE_CONFLICT', '附件源在打开时发生变化')
     }
+    if (textOnly) await verifySourcePath(source, first)
     try {
       output = await open(destination, 'wx', 0o600)
     } catch (error) {
@@ -587,6 +607,7 @@ async function copyVerifiedSource(source, destination, expectedDigest, maxBytes)
         last.size !== first.size || last.mtimeNs !== first.mtimeNs || BigInt(total) !== first.size) {
       fail('STORE_CONFLICT', '附件源在复制期间发生变化')
     }
+    if (textOnly) await verifySourcePath(source, last)
     if (hash.digest('hex') !== expectedDigest) {
       fail('STORE_DIGEST_MISMATCH', '附件源 SHA-256 与计划不一致')
     }
@@ -764,12 +785,7 @@ async function createAsset(rootDir, rel, relSegments, rawMeta, attachment, prepa
       const folder = join(stage, kind)
       await mkdir(folder, {mode: 0o700})
       const copied = join(folder, attachment.name)
-      await copyVerifiedSource(
-        attachment.source,
-        copied,
-        attachment.digest,
-        attachment.evidence ? MAX_EVIDENCE_BYTES : undefined,
-      )
+      await copyVerifiedSource(attachment, copied)
       if (attachment.evidence) {
         let info
         try {
@@ -873,7 +889,7 @@ async function updateAsset(rootDir, rel, relSegments, rawMeta, expectedVersion, 
       const folder = join(stage, 'evidence')
       await mkdir(folder, {mode: 0o700})
       const copied = join(folder, attachment.name)
-      await copyVerifiedSource(attachment.source, copied, attachment.digest, MAX_EVIDENCE_BYTES)
+      await copyVerifiedSource(attachment, copied)
       let info
       try {
         info = await inspectEvidence(copied)
@@ -948,7 +964,7 @@ export async function publish(root, input, prepare) {
 
 // A single writer per root, including distinct service instances in this process.
 export const serializeRoot = (root,fn) => withLock(`${root}\0service`,fn)
-const PENDING_BYTES = 4 * 1024 * 1024
+const PENDING_BYTES = 8 * 1024 * 1024
 export async function readPending(root) {
   const rootDir = await safeRoot(root)
   const sysPath = join(rootDir, '.system')
@@ -1063,7 +1079,7 @@ export async function readEntry(root, row, bindings) {
   const parentDir = await resolveDirectories(baseDir, entrySegments.slice(0, -1), {canonical: false})
   const file = join(parentDir, entrySegments.at(-1))
   const bytes = await readRegularBytes(file, MAX_ENTRY_BYTES, {label: 'entry', baseDir})
-  return decodeText(bytes)
+  return decodeText(bytes, true)
 }
 
 async function currentConfigVersion(systemDir) {

@@ -70,7 +70,7 @@ async function fixture(t, profile, agentLibraries=['ideas','experience']) {
     await rm(base, {recursive: true, force: true})
   }
   t.after(cleanup)
-  return {base, root, state, cleanup}
+  return {base, root, state, ctx, cleanup}
 }
 
 function response() {
