@@ -2,8 +2,8 @@ import {createHash,randomUUID} from 'node:crypto'
 import {basename,join,isAbsolute,resolve,parse} from 'node:path'
 import {constants as fs} from 'node:fs'
 import {lstat,realpath,mkdir,open,readdir} from 'node:fs/promises'
-import {Catalog} from './catalog.js'
-import {readSource,workspaceFile,canIndexText} from './text-source.js'
+import {Catalog,indexableBody} from './catalog.js'
+import {readSource,workspaceFile,canIndexText,locateBodyMatches} from './text-source.js'
 import {coverOf,editVisuals,validateVisuals,photos,validId} from './visuals.js'
 import {imagesEnabled,processImage,renderImage} from './images.js'
 import {stageImage,discardImages,pruneImages,recoverImages,imageBytes} from './store.js'
@@ -407,8 +407,13 @@ export function createService({root,bindings={}}={}){
       return result
     }
     if(action==='search'){
-      const {q,library,tags,status,source,category,lifecycle,offset,groups}=input
-      if(groups!==undefined)check(Array.isArray(groups)&&groups.length>=2&&groups.length<=3&&groups.every(g=>text(g,100)&&g.trim())&&new Set(groups.map(g=>g.trim().toLowerCase())).size===groups.length&&(tags===undefined||(Array.isArray(tags)&&tags.length<=64))&&[q,library,status,source,category,lifecycle,offset].every(v=>v===undefined),'查重请提供 2～3 组不同核心词（可选标签），不加范围过滤')
+      const {q,id:assetId,matches,matchOffset,matchLimit,library,tags,status,source,category,lifecycle,offset,groups}=input
+      if(groups!==undefined)check(Array.isArray(groups)&&groups.length>=2&&groups.length<=3&&groups.every(g=>text(g,100)&&g.trim())&&new Set(groups.map(g=>g.trim().toLowerCase())).size===groups.length&&(tags===undefined||(Array.isArray(tags)&&tags.length<=64))&&[q,assetId,matches,matchOffset,matchLimit,library,status,source,category,lifecycle,offset].every(v=>v===undefined),'查重请提供 2～3 组不同核心词（可选标签），不加范围过滤')
+      if(assetId!==undefined)check((typeof assetId==='string'&&assetId.length>0)||(Array.isArray(assetId)&&assetId.every(x=>typeof x==='string'&&x.length>0)),'id 必须是非空字符串或非空字符串数组')
+      if(matches!==undefined)check(typeof matches==='boolean','matches 必须是布尔值')
+      if(matchOffset!==undefined)check(Number.isSafeInteger(matchOffset)&&matchOffset>=0,'matchOffset 必须是非负整数')
+      if(matchLimit!==undefined)check(Number.isSafeInteger(matchLimit)&&matchLimit>=1&&matchLimit<=50,'matchLimit 必须为 1～50 的整数')
+      if(matchOffset!==undefined||matchLimit!==undefined)check(matches!==false,'禁用 matches 时不能指定片段分页')
       function expand(word,partial=false){
         if(partial&&word.length>80)return []
         const k=key(word), t=map.get(k)
@@ -416,10 +421,44 @@ export function createService({root,bindings={}}={}){
         const found=partial?vocabulary.filter(x=>[x.name,...x.aliases].some(n=>key(n).includes(k))):[t]
         return [...new Set(found.flatMap(x=>[x.name,...x.aliases,...(x.redirects??[])]).map(key))]
       }
-      const result=catalog.search({q,library,groups,expand,tags:groups?undefined:tags,anyTags:tags,status,source,category,lifecycle,offset,limit:Math.min(user?100:20,Math.max(1,Number(input.limit)||20)),discoveryOnly:!user,allowedLibraries:ids})
+      const tokens=typeof q==='string'&&!groups?[...new Set(q.trim().toLowerCase().split(/\s+/).filter(Boolean))]:[]
+      const wantMatches=tokens.length>0&&(user?matches===true:matches!==false)
+      const expandKeys=wantMatches?new Set(tokens.flatMap(t=>expand(t,true))):null
+      const hasCustomMatch=(value,depth=0)=>{
+        if(depth>8||value===null||value===undefined)return false
+        if(typeof value==='string'||typeof value==='number'||typeof value==='boolean'){
+          const folded=String(value).toLowerCase()
+          return tokens.some(t=>folded.includes(t))
+        }
+        if(Array.isArray(value))return value.some(item=>hasCustomMatch(item,depth+1))
+        if(typeof value==='object')return Object.values(value).some(item=>hasCustomMatch(item,depth+1))
+        return false
+      }
+      const metadataFieldsFor=(meta,rel,visibleTags,includeCustom)=>{
+        const hit=[]
+        for(const field of ['name','summary','notes','status','source']){
+          const value=meta[field]
+          if(typeof value==='string'||typeof value==='number'||typeof value==='boolean'){
+            const folded=String(value).toLowerCase()
+            if(tokens.some(t=>folded.includes(t)))hit.push(field)
+          }
+        }
+        const cat=rel.split('/').slice(1,-1).join('/')
+        if(cat&&tokens.some(t=>cat.toLowerCase().includes(t)))hit.push('category')
+        const rawTags=Array.isArray(meta.tags)?meta.tags.filter(t=>typeof t==='string'):[]
+        if(visibleTags.some(tag=>{const f=tag.toLowerCase();return tokens.some(t=>f.includes(t))})||rawTags.some(tag=>expandKeys.has(key(tag))))hit.push('tags')
+        if(includeCustom&&hasCustomMatch(meta.custom))hit.push('custom')
+        return hit
+      }
+      const result=catalog.search({q,id:assetId,library,groups,expand,tags:groups?undefined:tags,anyTags:tags,status,source,category,lifecycle,offset,limit:Math.min(user?100:20,Math.max(1,Number(input.limit)||20)),discoveryOnly:!user,allowedLibraries:ids})
       if(user){
         for(const r of result.items){
+          const body=wantMatches?await indexableBody(root,r):undefined
+          const rawTags=r.meta.tags
           r.meta.tags=project(r.meta.tags)
+          if(wantMatches){
+            r.matches={metadataFields:metadataFieldsFor(r.meta,r.rel,rawTags,true),...locateBodyMatches(body,tokens,{matchOffset,matchLimit})}
+          }
           if(r.meta.visuals){
             const {id,kind}=coverOf(r.meta)
             r.cover={id,kind,count:r.meta.visuals.items.length}
@@ -431,7 +470,17 @@ export function createService({root,bindings={}}={}){
       const items=[]
       for(const row of result.items){
         const {id,name,library,tags,summary,status,lifecycle}=row.meta
-        try{if((await load(root,row.rel)).version===row.version && ids.includes(library))items.push({meta:{id,name,library,tags:project(tags).slice(0,10),summary:summary?.slice(0,300),status,lifecycle},version:row.version})}catch{/* stale: omit */}
+        try{
+          if((await load(root,row.rel)).version===row.version && ids.includes(library)){
+            const visibleTags=project(tags)
+            const item={meta:{id,name,library,tags:visibleTags.slice(0,10),summary:summary?.slice(0,300),status,lifecycle},version:row.version}
+            if(wantMatches){
+              const body=await indexableBody(root,row)
+              item.matches={metadataFields:metadataFieldsFor(row.meta,row.rel,visibleTags,false),...locateBodyMatches(body,tokens,{matchOffset,matchLimit})}
+            }
+            items.push(item)
+          }
+        }catch{/* stale: omit */}
       }
       if(!groups)return {items,total:result.total}
       const id=randomUUID()

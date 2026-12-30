@@ -604,3 +604,33 @@ test('corrupt cache requires rebuild and is not silently treated as empty', asyn
   assert.equal(repaired.count, 1)
   assert.equal(reader.get(id).meta.name, 'Before Corruption')
 })
+
+test('search filters by single or multiple asset ids while keeping item shape unchanged', async t => {
+  const {root, open} = await fixture(t)
+  await mkdir(join(root, 'ideas'))
+  await mkdir(join(root, 'tools'))
+  const idA = UUID(911)
+  const idB = UUID(912)
+  const idC = UUID(913)
+  await putAsset(root, 'ideas/a', meta('ideas', {id: idA, name: 'Shared Alpha', notes: 'needle'}))
+  await putAsset(root, 'ideas/b', meta('ideas', {id: idB, name: 'Shared Beta', notes: 'needle'}))
+  await putAsset(root, 'tools/c', meta('tools', {id: idC, name: 'Shared Gamma', notes: 'needle'}))
+
+  const catalog = open()
+  assert.equal((await catalog.rebuild(['ideas', 'tools'])).count, 3)
+
+  const single = catalog.search({id: idA, q: 'needle'})
+  assert.equal(single.total, 1)
+  assert.deepEqual(single.items.map(i => i.meta.id), [idA])
+  assert.deepEqual(Object.keys(single.items[0]).sort(), ['health', 'meta', 'rel', 'version'])
+
+  const multi = catalog.search({id: [idA, idC], q: 'needle'})
+  assert.equal(multi.total, 2)
+  assert.deepEqual(multi.items.map(i => i.meta.id).sort(), [idA, idC])
+
+  const empty = catalog.search({id: [], q: 'needle'})
+  assert.deepEqual(empty, {items: [], total: 0})
+
+  assert.throws(() => catalog.search({id: 123}), TypeError)
+  assert.throws(() => catalog.search({id: [idA, 456]}), TypeError)
+})

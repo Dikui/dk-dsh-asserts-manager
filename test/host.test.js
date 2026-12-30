@@ -484,3 +484,20 @@ test('asset_plan captures trusted exec sessionId and parentSessionId and rejects
   assert.equal(matched.sessionId, 'ses-hdr-1')
   assert.equal(matched.parentSessionId, 'ses-root-1')
 })
+
+test('asset_search exposes id and match pagination options and validates combinations', async t => {
+  const {state} = await fixture(t)
+  await post(state, {action: 'catalog', input: {}})
+  const searchTool = state.tools.get('asset_search')
+  for (const key of ['id', 'matches', 'matchOffset', 'matchLimit']) {
+    assert.ok(key in searchTool.parameters.properties, `asset_search exposes ${key}`)
+  }
+  await assert.rejects(searchTool.execute({groups: ['a', 'b'], id: 'x'}), /查重/)
+  await assert.rejects(searchTool.execute({groups: ['a', 'b'], matches: false}), /查重/)
+  await assert.rejects(searchTool.execute({groups: ['a', 'b'], matchOffset: 0}), /查重/)
+  await assert.rejects(searchTool.execute({groups: ['a', 'b'], matchLimit: 5}), /查重/)
+  await assert.rejects(searchTool.execute({q: 'x', matches: false, matchLimit: 5}), /片段分页/)
+  await assert.rejects(searchTool.execute({q: 'x', matchLimit: 51}), /1～50/)
+  await assert.rejects(searchTool.execute({q: 'x', matchOffset: -1}), /非负整数/)
+  await assert.rejects(searchTool.execute({q: 'x', id: ''}), /非空字符串/)
+})

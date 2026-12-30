@@ -6,6 +6,7 @@ import {createHash} from 'node:crypto'
 import {link, mkdir, readFile, rename, symlink, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
+import {zipSync, strToU8} from 'fflate'
 import {fixture, post} from './host-fixture.js'
 import {createService} from '../service.js'
 
@@ -261,4 +262,142 @@ test('metadata above the old JSON and YAML limits can be approved, but remains b
   const {id,indexed}=await owner('commit',{token})
   assert.ok(indexed)
   assert.equal((await tool('read',{id})).meta.custom.value.length,n)
+})
+
+test('asset_search locates body matches with exact counts, byte offsets, pagination, unicode folding and security gates', async t => {
+  const {base,root,tool,owner,request} = await setup(t)
+  const transcriptName = 'interview-matches.md'
+  const transcript = [
+    '# 播客逐字稿',
+    '甲'.repeat(16380) + '越过分块边界🔎',
+    '开场提到 CuiMao 一次，同一行再提 cuimao 一次。',
+    '土耳其字母 İ 大小写展开测试。',
+    '最后一段再次提到 CUIMAO 收尾。',
+    '常规填充行。',
+    '另一处 cuiMao 出现。',
+    '结尾 CuiMao 核对。',
+  ].join('\r\n')
+  await writeFile(join(base,transcriptName),transcript)
+  const saved = await tool('plan',{
+    ...await request(transcriptName),
+    patch:{...patch,name:'逐字稿主记录',notes:'含关键词摘要',custom:{ownerNote:'隐藏自定义标记'}},
+  })
+  assert.equal(saved.committed,true)
+  const targetId = saved.receipt.id
+
+  // Second asset also mentions cuimao so `id` scoping is verified.
+  const otherName = 'other-matches.md'
+  await writeFile(join(base,otherName),'另一篇也提到了 cuimao。')
+  const {dedupToken:d2} = await tool('search',{groups:['另一篇','核对']})
+  const otherSaved = await tool('plan',{
+    op:'create',library:'market',source_file:otherName,dedupToken:d2,existingTags:['通勤观察'],
+    patch:{...patch,name:'次要记录',source:'其他来源',notes:'另一篇笔记'},
+  })
+  assert.equal(otherSaved.committed,true)
+
+  // Scoped single-token search with match counts and offset pagination.
+  const page1 = await tool('search',{q:'cuimao',id:targetId,matchOffset:0,matchLimit:2})
+  assert.equal(page1.total,1)
+  assert.equal(page1.items.length,1)
+  const m1 = page1.items[0].matches
+  assert.equal(m1.bodyTotal,5)
+  assert.deepEqual(m1.tokenCounts,{cuimao:5})
+  assert.equal(m1.windowTotal,4)
+  assert.equal(m1.truncated,true)
+  assert.equal(m1.items.length,2)
+  assert.equal(m1.items[0].line,3)
+  assert.equal(m1.items[0].endLine,3)
+  assert.equal(m1.items[0].count,2)
+  assert.deepEqual(m1.items[0].tokens,['cuimao'])
+  assert.match(m1.items[0].snippet,/CuiMao.*cuimao/)
+  assert.equal(m1.items[1].line,5)
+  assert.equal(m1.items[1].count,1)
+
+  const page2 = await tool('search',{q:'cuimao',id:targetId,matchOffset:2,matchLimit:2})
+  const m2 = page2.items[0].matches
+  assert.equal(m2.bodyTotal,5)
+  assert.equal(m2.windowTotal,4)
+  assert.equal(m2.truncated,false)
+  assert.deepEqual(m2.items.map(i=>i.line),[7,8])
+
+  // Every returned byte offset passes straight into asset_read and matches snippet verbatim.
+  for (const hit of [...m1.items,...m2.items]) {
+    const read = await tool('read',{id:targetId,content:true,offset:hit.offset,limit:1024})
+    assert.ok(read.text.startsWith(hit.snippet),`expected offset ${hit.offset} text to start with snippet`)
+  }
+
+  // Cross-chunk token + multi-token search and metadataFields.
+  const multi = await tool('search',{q:'cuimao 越过分块边界🔎',id:targetId})
+  assert.equal(multi.total,1)
+  assert.equal(multi.items[0].matches.bodyTotal,6)
+  assert.deepEqual(multi.items[0].matches.tokenCounts,{cuimao:5,'越过分块边界🔎':1})
+  assert.equal(multi.items[0].matches.items[0].line,2)
+  const boundaryHit = multi.items[0].matches.items[0]
+  const boundaryRead = await tool('read',{id:targetId,content:true,offset:boundaryHit.offset,limit:1024})
+  assert.ok(boundaryRead.text.startsWith(boundaryHit.snippet))
+
+  // Unicode case-folding length expansion ('İ'.toLowerCase() === 'i\u0307').
+  const turkish = await tool('search',{q:'i\u0307',id:targetId})
+  assert.equal(turkish.total,1)
+  assert.equal(turkish.items[0].matches.bodyTotal,1)
+  assert.equal(turkish.items[0].matches.items[0].line,4)
+  assert.match(turkish.items[0].matches.items[0].snippet,/土耳其字母 İ/)
+  const turkishRead = await tool('read',{id:targetId,content:true,offset:turkish.items[0].matches.items[0].offset,limit:1024})
+  assert.ok(turkishRead.text.startsWith(turkish.items[0].matches.items[0].snippet))
+
+  // matches: false omits matches for Agent; owner omits by default and opts in with matches: true.
+  const suppressed = await tool('search',{q:'cuimao',id:targetId,matches:false})
+  assert.equal(suppressed.total,1)
+  assert.equal(Object.hasOwn(suppressed.items[0],'matches'),false)
+
+  const ownerDefault = await owner('search',{q:'隐藏自定义标记',id:targetId})
+  assert.equal(ownerDefault.total,1)
+  assert.equal(Object.hasOwn(ownerDefault.items[0],'matches'),false)
+
+  const ownerWithMatches = await owner('search',{q:'隐藏自定义标记',id:targetId,matches:true})
+  assert.equal(ownerWithMatches.total,1)
+  assert.deepEqual(ownerWithMatches.items[0].matches.metadataFields,['custom'])
+  assert.equal(ownerWithMatches.items[0].matches.bodyTotal,0)
+
+  assert.equal((await tool('search',{q:'隐藏自定义标记',id:targetId})).total,0)
+
+  // Security gates: sensitive legacy body, experience evidence asset, and external reference asset never leak snippets.
+  const sensitiveName = 'legacy-secret.txt'
+  const sensitivePath = join(base,sensitiveName)
+  const marker = 'fake12'
+  await writeFile(sensitivePath,'含秘词 safeprobe\n'+JSON.stringify({password:marker}))
+  const {token:t1} = await owner('plan',{op:'create',library:'ideas',sourceFile:sensitivePath,patch:{name:'敏感旧件',notes:'safeprobe 备注'}})
+  const {id:sensId} = await owner('commit',{token:t1})
+  const sensAgent = await tool('search',{q:'safeprobe',id:sensId})
+  assert.equal(sensAgent.total,1)
+  assert.deepEqual(sensAgent.items[0].matches.metadataFields,['notes'])
+  assert.equal(sensAgent.items[0].matches.bodyTotal,0)
+  assert.deepEqual(sensAgent.items[0].matches.items,[])
+
+  const zipPath = join(base,'session.zip')
+  await writeFile(zipPath,zipSync({'session.v4.jsonl':strToU8('safeprobe secret log')}))
+  const {token:t2} = await owner('plan',{
+    op:'create',library:'experience',sourceFile:zipPath,evidence:true,
+    patch:{name:'经验记录',tags:['排障'],summary:'safeprobe 排查',status:'完成',source:'日志',notes:'已核实'},
+  })
+  const {id:expId} = await owner('commit',{token:t2})
+  const expOwner = await owner('search',{q:'safeprobe',id:expId,matches:true})
+  assert.equal(expOwner.total,1)
+  assert.equal(expOwner.items[0].matches.bodyTotal,0)
+  assert.deepEqual(expOwner.items[0].matches.items,[])
+
+  const extDir = join(base,'ext'), extSub = join(extDir,'demo')
+  await mkdir(extSub,{recursive:true})
+  await writeFile(join(extSub,'ref.md'),'safeprobe external body')
+  const bound = createService({root,bindings:{ext:extDir}})
+  t.after(()=>bound.close())
+  const {token:t3} = await bound('plan',{
+    op:'create',library:'ideas',
+    patch:{name:'外部引用',storage:{mode:'reference',root:'ext',path:'demo'},entry:'ref.md',notes:'safeprobe 描述'},
+  },'user')
+  const {id:refId} = await bound('commit',{token:t3},'user')
+  const refAgent = await bound('search',{q:'safeprobe',id:refId})
+  assert.equal(refAgent.total,1)
+  assert.equal(refAgent.items[0].matches.bodyTotal,0)
+  assert.deepEqual(refAgent.items[0].matches.items,[])
 })

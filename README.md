@@ -29,7 +29,7 @@ DSH 本地 bundle，面向个人、单机、单写入进程。Node 24，依赖�
 - 每次导入一个非空 UTF-8 `.md`、`.markdown` 或 `.txt` 文件，≤4 MiB。不接受链接、越界、经验库、备选库或 Agent 指定的存储位置。缺少可信会话目录或策略时拒绝。
 - 自动整理和 `source_file` 均在本机检查全文并按块计算 SHA-256。检测到疑似凭据会拒绝，规则有误报和漏报，需事先脱敏。正式直写时相同正文即使改了标题和来源也会转审批。待审批期间不要移动或修改原件；提交时再次校验，按源字节保存到 `content/`，不依赖源文件继续存在。
 - `asset_read({id,content:true})`：≤256 KiB 默认一次返回；更大的文件默认每次最多 16 KiB。按返回的 `nextOffset` 传 `offset`，直到为 `null`。各页 `sha256` 必须一致；拼接 `text` 后按 UTF-8 核对 `totalBytes` 和 SHA-256。可选 `limit` 为 4～262144 字节，分页不截断字符。读取结果会进入会话上下文，通常只需检索或读部分正文。详情页只展示前 120,000 个 UTF-16 代码单元。
-- `asset_search` 检索标题、摘要、备注、状态、来源、分类、可见标签和合规的托管正文。`custom` 的值只参与资产中心搜索，不参与 Agent 发现；需让 Agent 找到的要点请放摘要或备注。正文只索引显式入口，不扫描整个目录；外部引用正文、证据、经验库正文、疑似凭据、非文本和超限入口均排除，仍可搜描述。
+- `asset_search` 检索标题、摘要、备注、状态、来源、分类、可见标签和合规的托管正文。非查重模式传 `q` 时，Agent 默认返回（可用 `matches:false` 关闭）、资产中心需传 `matches:true` 获取 `matches`（命中字段 `metadataFields`、正文次数 `bodyTotal`/`tokenCounts`、1-based 行号 `line`/`endLine`、可直接交给 `asset_read` 的 UTF-8 字节 `offset`/`endOffset` 与片段 `snippet`）；支持 `id` 限定范围及 `matchOffset`/`matchLimit`（默认 10，最多 50）翻页命中窗口。`custom` 的值只参与资产中心搜索，不参与 Agent 发现；需让 Agent 找到的要点请放摘要或备注。正文只索引显式入口，不扫描整个目录；外部引用正文、证据、经验库正文、疑似凭据、非文本和超限入口均排除，仍可搜描述。
 
 ## 图片附件
 

@@ -5,7 +5,7 @@
 ## 流程
 
 1. 先调 `asset_catalog` 查看库说明、必填项、查重和 `global.agentCreateMode`。写入策略由服务端执行，对话措辞不会更改策略。
-2. 检索用 `asset_search`：匹配标题、摘要、备注、来源、状态、分类、可见标签和可索引的托管文本（不搜 `custom`、证据或外部正文）。标题命中优先，随后按最近更新排序。需要正文时调用 `asset_read({id,content:true})`；按字节将 `nextOffset` 作为下次 `offset`，直到返回 null。核对各页 `sha256` 一致再拼接 `text`，不要把第一页当全文。
+2. 检索用 `asset_search`：匹配标题、摘要、备注、来源、状态、分类、可见标签和可索引的托管文本（不搜 `custom`、证据或外部正文）。标题命中优先，随后按最近更新排序。传 `q`（非查重模式）默认附带 `matches`，含 `metadataFields`、`bodyTotal`、`tokenCounts`、`windowTotal`、`truncated` 以及每处命中的 `line`/`endLine`、UTF-8 字节 `offset`/`endOffset`、`count`、`tokens` 和 `snippet`；可用 `id` 限定单篇或多篇资产，用 `matchOffset`/`matchLimit`（默认 10，最多 50）翻页命中窗口，用 `matches:false` 仅看摘要。需要更宽上下文时，把 `offset` 直接传给 `asset_read({id,content:true,offset,limit})`；若读全文，按字节将 `nextOffset` 作为下次 `offset`，直到返回 null。核对各页 `sha256` 一致再拼接 `text`，不要把第一页当全文。
 3. 标签先调 `asset_tags`（传 `library` 与 `keywords`）动态查询运行时词表，优先复用已有标准标签；不依赖任何写死标签名。不确定规范名时可直接传原词，由服务端自动归一并提示 `normalizedFrom` 与近似词。确有高频复用需要的新词放 `candidateTags:[{name,reason}]`，遵循 `tagPolicy.naming` 与 `effectiveMax`。
 4. 按可独立复用的成果分条处理：
     - **新建（`op:create`）**：先读资料，尊重用户指定的库，否则按库说明分类。每条都用 `asset_search({groups:["核心词 主题","另一说法"],tags:[]})` 跨库查重，把一次性 `dedupToken` 放顶层，真正相似的资产 ID 放 `relatedAssets`。重复时请用户决定更新、另存或跳过，不能自动覆盖。

@@ -60,7 +60,7 @@ async function removeStaleSidecars(dbFile) {
   }
 }
 
-async function indexableBody(root, row) {
+export async function indexableBody(root, row) {
   const {meta, health} = row
   if (health !== 'ok' || meta.storage.mode !== 'managed' || !meta.entry || meta.evidence || meta.library === 'experience') return
   try {
@@ -558,6 +558,7 @@ export class Catalog {
       where.push(`a.${column} = ?`)
       params.push(value)
     }
+    addExact('id', input.id, 'id')
     addExact('library', library, 'library')
     addExact('status', status, 'status')
     addExact('source', source, 'source')

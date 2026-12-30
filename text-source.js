@@ -59,3 +59,115 @@ export function modelSample(text) {
     return text.slice(start, start + width).toWellFormed()
   }).join('\n[…中间省略…]\n')
 }
+
+export function locateBodyMatches(body, tokens, {matchOffset = 0, matchLimit = 10} = {}) {
+  const uniqueTokens = [...new Set((tokens ?? []).map(t => String(t).toLowerCase()).filter(Boolean))]
+  const tokenCounts = Object.fromEntries(uniqueTokens.map(t => [t, 0]))
+  if (typeof body !== 'string' || !body || !uniqueTokens.length) {
+    return {bodyTotal: 0, tokenCounts, windowTotal: 0, truncated: false, items: []}
+  }
+  const isLow = c => c >= 0xdc00 && c <= 0xdfff
+  const isHigh = c => c >= 0xd800 && c <= 0xdbff
+  const snapStart = i => (i > 0 && i < body.length && isLow(body.charCodeAt(i)) && isHigh(body.charCodeAt(i - 1)) ? i - 1 : i)
+  const snapEnd = i => (i > 0 && i < body.length && isLow(body.charCodeAt(i)) && isHigh(body.charCodeAt(i - 1)) ? i + 1 : i)
+  const folded = body.toLowerCase()
+  let startMap = null
+  let endMap = null
+  if (folded.length !== body.length) {
+    const sMap = new Int32Array(folded.length + 1)
+    const eMap = new Int32Array(folded.length + 1)
+    let fi = 0
+    for (let oi = 0; oi < body.length;) {
+      const cp = body.codePointAt(oi)
+      const ow = cp > 0xffff ? 2 : 1
+      const piece = body.slice(oi, oi + ow).toLowerCase()
+      for (let k = 0; k < piece.length && fi < folded.length; k++, fi++) {
+        sMap[fi] = oi
+        eMap[fi] = oi + ow
+      }
+      oi += ow
+    }
+    if (fi === folded.length) {
+      startMap = sMap
+      endMap = eMap
+    }
+  }
+  const mapRange = (fStart, fEnd) => {
+    if (startMap && endMap) {
+      return [startMap[fStart], endMap[fEnd - 1]]
+    }
+    const clampedStart = Math.min(body.length, Math.max(0, fStart))
+    const clampedEnd = Math.min(body.length, Math.max(clampedStart, fEnd))
+    return [snapStart(clampedStart), snapEnd(clampedEnd)]
+  }
+  const hits = []
+  let bodyTotal = 0
+  for (const token of uniqueTokens) {
+    let pos = 0
+    while ((pos = folded.indexOf(token, pos)) !== -1) {
+      const [start, end] = mapRange(pos, pos + token.length)
+      tokenCounts[token] += 1
+      bodyTotal += 1
+      hits.push({token, start, end})
+      pos += token.length
+    }
+  }
+  if (!bodyTotal) {
+    return {bodyTotal: 0, tokenCounts, windowTotal: 0, truncated: false, items: []}
+  }
+  const lineStarts = [0]
+  for (let p = body.indexOf('\n', 0); p !== -1; p = body.indexOf('\n', p + 1)) {
+    lineStarts.push(p + 1)
+  }
+  const lineOf = charIdx => {
+    let lo = 0
+    let hi = lineStarts.length - 1
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1
+      if (lineStarts[mid] <= charIdx) lo = mid
+      else hi = mid - 1
+    }
+    return lo + 1
+  }
+  const lineEndOf = lineNo => {
+    const next = lineStarts[lineNo]
+    if (next === undefined) return body.length
+    return next > 1 && body.charCodeAt(next - 2) === 13 ? next - 2 : next - 1
+  }
+  hits.sort((a, b) => a.start - b.start || a.end - b.end || (a.token < b.token ? -1 : a.token > b.token ? 1 : 0))
+  const windows = []
+  for (const hit of hits) {
+    const line = lineOf(hit.start)
+    const endLine = lineOf(Math.max(hit.start, hit.end - 1))
+    const lStart = lineStarts[line - 1]
+    const lEnd = lineEndOf(endLine)
+    const wStart = Math.min(hit.start, Math.max(0, hit.start - lStart <= 160 ? lStart : snapStart(hit.start - 120)))
+    const wEnd = Math.max(hit.end, Math.min(body.length, lEnd - hit.end <= 200 ? lEnd : snapEnd(hit.end + 160)))
+    const prev = windows[windows.length - 1]
+    if (prev && prev.endLine === line && Math.max(prev.wEnd, wEnd) - prev.wStart <= 400) {
+      prev.wEnd = Math.max(prev.wEnd, wEnd)
+      prev.endLine = Math.max(prev.endLine, endLine)
+      prev.count += 1
+      prev.tokenSet.add(hit.token)
+    } else {
+      windows.push({line, endLine, wStart, wEnd, count: 1, tokenSet: new Set([hit.token])})
+    }
+  }
+  const windowTotal = windows.length
+  const selected = windows.slice(matchOffset, matchOffset + matchLimit)
+  const truncated = matchOffset + selected.length < windowTotal
+  const items = []
+  let charCursor = 0
+  let byteCursor = 0
+  for (const w of selected) {
+    if (w.wStart >= charCursor) byteCursor += Buffer.byteLength(body.slice(charCursor, w.wStart), 'utf8')
+    else byteCursor -= Buffer.byteLength(body.slice(w.wStart, charCursor), 'utf8')
+    const offset = byteCursor
+    const snippet = body.slice(w.wStart, w.wEnd)
+    const endOffset = offset + Buffer.byteLength(snippet, 'utf8')
+    charCursor = w.wEnd
+    byteCursor = endOffset
+    items.push({line: w.line, endLine: w.endLine, offset, endOffset, count: w.count, tokens: [...w.tokenSet], snippet})
+  }
+  return {bodyTotal, tokenCounts, windowTotal, truncated, items}
+}
