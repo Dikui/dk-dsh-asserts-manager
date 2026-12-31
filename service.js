@@ -3,11 +3,11 @@ import {basename,join,isAbsolute,resolve,parse} from 'node:path'
 import {constants as fs} from 'node:fs'
 import {lstat,realpath,mkdir,open,readdir} from 'node:fs/promises'
 import {Catalog,indexableBody} from './catalog.js'
-import {readSource,workspaceFile,canIndexText,locateBodyMatches} from './text-source.js'
+import {readSource,workspaceFile,isConsumableStagingRelPath,canIndexText,locateBodyMatches} from './text-source.js'
 import {coverOf,editVisuals,validateVisuals,photos,validId} from './visuals.js'
 import {imagesEnabled,processImage,renderImage} from './images.js'
 import {stageImage,discardImages,pruneImages,recoverImages,imageBytes} from './store.js'
-import {load,publishWithTags,atomicConfig,readEntry,serializeRoot,readTags,saveTags,readPending,savePending} from './store.js'
+import {load,publishWithTags,atomicConfig,readEntry,serializeRoot,readTags,saveTags,readPending,savePending,consumeVerifiedSource} from './store.js'
 import {agentCreateMode,createModes,fields,builtinIds,catalogLibrary,policy,presets,upgrade} from './rules.js'
 import {initialize,lookup,canonical,visible,queryTags,normalizePlan,resolveTags,stats,key,manage} from './tags.js'
 
@@ -533,6 +533,11 @@ export function createService({root,bindings={}}={}){
       pending.delete(input.token)
       await persistPending().catch(()=>{})
       const result={id:after.id,rel,indexed:false}
+      if(p.consumeSource){
+        result.sourceConsumed=!updateId&&p.attachment
+          ?await consumeVerifiedSource(p.attachment,p.consumeWorkspace)
+          :false
+      }
       receipts.set(input.token,{library:after.library,result});if(receipts.size>256)receipts.delete(receipts.keys().next().value)
       try{await refresh(c,revision);result.indexed=catalog.get(after.id)?.rel===rel}catch{indexedRevision=undefined}
       return result
@@ -567,6 +572,13 @@ export function createService({root,bindings={}}={}){
     check(!input.sourceFile || upload || (user&&(create||promoteEvidence)),'文件导入仅限用户新建或经验库草稿转正补附日志 ZIP')
     const agentFile=Object.hasOwn(input,'source_file')
     if(agentFile)check(actor==='agent'&&create&&lib.id!=='experience'&&!input.evidence&&!input.sourceFile,'工作区文本仅限 Agent 在非经验库新建时导入')
+    const hasConsume=Object.hasOwn(input,'consume_source_file')&&input.consume_source_file!==undefined
+    if(hasConsume)check(typeof input.consume_source_file==='boolean','consume_source_file 必须是布尔值')
+    const consumeSource=input.consume_source_file===true
+    if(consumeSource){
+      check(agentFile,'consume_source_file 仅可与 source_file 同时使用')
+      check(isConsumableStagingRelPath(input.source_file),'consume_source_file 仅支持工作区 staging/ingest/ 下的暂存文件')
+    }
     check(!input.evidence || (input.sourceFile&&lib.id==='experience'&&(create||(input.op==='promote'&&!row.meta.evidence))),'请选择经验库和日志包')
     if(promoteEvidence)check(!row.meta.entry,'已有入口文件的草稿不能附加受限证据')
     const now=new Date().toISOString(), id=create?randomUUID():row.meta.id
@@ -680,21 +692,24 @@ export function createService({root,bindings={}}={}){
       required(after,lib,undefined)
       const {revision:latest}=await readConfig(root);check(latest===revision,'规范已更新')
       await publishWithTags(root,{rel,meta:after,version:undefined,attachment},state,next)
-      const result={id:after.id,rel,indexed:false}
+      const sourceConsumed=consumeSource
+        ?await consumeVerifiedSource(attachment,execMeta?.workspace)
+        :undefined
+      const result={id:after.id,rel,indexed:false,...(consumeSource?{sourceConsumed}:{})}
       receipts.set(view.token,{library:after.library,result});if(receipts.size>256)receipts.delete(receipts.keys().next().value)
       try{await refresh(c,revision);result.indexed=catalog.get(after.id)?.rel===rel}catch{indexedRevision=undefined}
       if(dedup)searches.delete(input.dedupToken)
       if(agentFile)delete view.sourceFile
-      return {...view,committed:true,receipt:result,before:null,after:{id,name:after.name,library:after.library,lifecycle:after.lifecycle}}
+      return {...view,committed:true,...(consumeSource?{sourceConsumed}:{}),receipt:result,before:null,after:{id,name:after.name,library:after.library,lifecycle:after.lifecycle}}
     }
     check(pending.size<100,'待确认提案过多')
     if(!intake)reviewReasons.unshift(create
       ?{code:'MANUAL_REVIEW',message:'当前新建流程需要人工确认'}
       :{code:'EXISTING_ASSET',message:'变更已有资产需要人工确认',assetId:id,assetName:base.name})
-    Object.assign(view,{committed:false,reviewRequired:true,reviewReasons})
+    Object.assign(view,{committed:false,reviewRequired:true,reviewReasons,...(consumeSource?{sourceConsumed:false}:{})})
     const sessionId=!user&&typeof execMeta?.sessionId==='string'&&execMeta.sessionId.trim()?execMeta.sessionId.trim():undefined
     const parentSessionId=!user&&typeof execMeta?.parentSessionId==='string'&&execMeta.parentSessionId.trim()?execMeta.parentSessionId.trim():undefined
-    const proposal={view,revision,attachment,version:row?.version,patch,withTags,agent:!user,retained,upload,...(sessionId?{sessionId}:{}),...(parentSessionId?{parentSessionId}:{})}
+    const proposal={view,revision,attachment,version:row?.version,patch,withTags,agent:!user,retained,upload,...(consumeSource?{consumeSource:true,consumeWorkspace:execMeta?.workspace}:{}),...(sessionId?{sessionId}:{}),...(parentSessionId?{parentSessionId}:{})}
     if(uploadIds.length)proposal.uploadIds=uploadIds
     pending.set(view.token,proposal)
     try{await persistPending()}catch(e){pending.delete(view.token);throw e}

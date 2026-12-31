@@ -17,10 +17,16 @@ export function workspaceFile(workspace, path) {
   if (typeof workspace !== 'string' || !isAbsolute(workspace)) {
     throw fail('需要本地会话工作区', 'INTAKE_UNSAFE_SOURCE')
   }
-  if (typeof path !== 'string' || /[:\\\x00-\x1f\x7f]/.test(path) || path.split('/').some(p => !p || p === '..') || !/\.(md|markdown|txt)$/i.test(path)) {
+  if (typeof path !== 'string' || /[:\\\x00-\x1f\x7f]/.test(path) || path.split('/').some(p => !p || p === '.' || p === '..') || !/\.(md|markdown|txt)$/i.test(path)) {
     throw fail('仅支持工作区内的 Markdown 或 TXT 相对路径', 'INTAKE_UNSAFE_SOURCE')
   }
   return resolve(workspace, path)
+}
+
+export function isConsumableStagingRelPath(path) {
+  if (typeof path !== 'string' || /[:\\\x00-\x1f\x7f]/.test(path) || !/\.(md|markdown|txt)$/i.test(path)) return false
+  const parts = path.split('/')
+  return parts.length === 3 && parts[0] === 'staging' && parts[1] === 'ingest' && Boolean(parts[2]) && parts[2] !== '.' && parts[2] !== '..'
 }
 
 export async function readSource(file, evidence, workspace) {

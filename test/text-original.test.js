@@ -3,12 +3,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-import {link, mkdir, readFile, rename, symlink, writeFile} from 'node:fs/promises'
+import {link, mkdir, readFile, rename, stat, symlink, writeFile} from 'node:fs/promises'
 import {join} from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
 import {zipSync, strToU8} from 'fflate'
 import {fixture, agentScope, post} from './host-fixture.js'
 import {createService} from '../service.js'
+import {consumeVerifiedSource} from '../store.js'
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const patch = {name:'街区出行访谈',summary:'换乘体验归纳',source:'合成访谈记录',status:'未核实',notes:'要点是换乘时间波动'}
@@ -408,4 +409,102 @@ test('asset_search locates body matches with exact counts, byte offsets, paginat
   assert.equal(refAgent.total,1)
   assert.equal(refAgent.items[0].matches.bodyTotal,0)
   assert.deepEqual(refAgent.items[0].matches.items,[])
+})
+
+test('consume_source_file deletes verified staging/ingest copies on direct and approved commits only', async t => {
+  const {base, root, owner, tool, request} = await setup(t, 'active')
+  const staging = join(base, 'staging', 'ingest')
+  await mkdir(staging, {recursive: true})
+
+  // 1. Direct active commit removes staging/ingest copy and reports sourceConsumed: true.
+  const directPath = join(staging, 'post.md')
+  const directBytes = Buffer.from('# 标题\n正文内容 A\n', 'utf8')
+  await writeFile(directPath, directBytes)
+  const directArgs = await request('staging/ingest/post.md')
+  const direct = await tool('plan', {...directArgs, consume_source_file: true})
+  assert.equal(direct.committed, true)
+  assert.equal(direct.sourceConsumed, true)
+  assert.equal(direct.receipt.sourceConsumed, true)
+  const {token: t4} = direct
+  assert.deepEqual(await tool('receipt', {token: t4}), direct.receipt)
+  assert.ok((await readFile(join(root, direct.receipt.rel, 'content', 'post.md'))).equals(directBytes))
+  await assert.rejects(stat(directPath), {code: 'ENOENT'})
+
+  // 2. Paths outside staging/ingest/<file> or without source_file are rejected before writing.
+  await writeFile(join(base, file), '# 根目录原件\n')
+  await mkdir(join(base, '.bot-inbox'), {recursive: true})
+  await writeFile(join(base, '.bot-inbox', 'a.md'), '# 收件箱\n')
+  await mkdir(join(staging, 'nested'), {recursive: true})
+  await writeFile(join(staging, 'nested', 'a.md'), '# 嵌套\n')
+  for (const bad of [file, '.bot-inbox/a.md', 'staging/ingest/nested/a.md']) {
+    const args = await request(bad)
+    await assert.rejects(tool('plan', {...args, consume_source_file: true}), /staging\/ingest/)
+  }
+  const {dedupToken} = await tool('search', {groups: ['街区', '换乘']})
+  await assert.rejects(
+    tool('plan', {op: 'create', library: 'market', patch, existingTags: ['通勤观察'], dedupToken, consume_source_file: true}),
+    /source_file/,
+  )
+  await stat(join(base, file))
+  await stat(join(base, '.bot-inbox', 'a.md'))
+  await stat(join(staging, 'nested', 'a.md'))
+
+  // 3. Review mode preserves staging file until commit, survives reload via pending.json, and reject keeps it.
+  const reviewEnv = await setup(t, 'review')
+  const reviewStaging = join(reviewEnv.base, 'staging', 'ingest')
+  await mkdir(reviewStaging, {recursive: true})
+  const rejectedPath = join(reviewStaging, 'reject-me.md')
+  await writeFile(rejectedPath, '# 待驳回\n')
+  const rejPlan = await reviewEnv.tool('plan', {
+    ...await reviewEnv.request('staging/ingest/reject-me.md'),
+    patch: {...patch, name: '待驳回资产'},
+    consume_source_file: true,
+  })
+  assert.equal(rejPlan.committed, false)
+  assert.equal(rejPlan.sourceConsumed, false)
+  await stat(rejectedPath)
+  const {token: t5} = rejPlan
+  await reviewEnv.owner('reject', {token: t5})
+  await stat(rejectedPath)
+
+  const commitPath = join(reviewStaging, 'commit-me.md')
+  const commitBytes = Buffer.from('# 待审批通过\n正文内容 B\n', 'utf8')
+  await writeFile(commitPath, commitBytes)
+  const appPlan = await reviewEnv.tool('plan', {
+    ...await reviewEnv.request('staging/ingest/commit-me.md'),
+    patch: {...patch, name: '待审批资产'},
+    consume_source_file: true,
+  })
+  assert.equal(appPlan.committed, false)
+  assert.equal(appPlan.sourceConsumed, false)
+  await stat(commitPath)
+
+  // Simulate restart: new service instance loads proposal from .system/pending.json.
+  const restarted = createService({root: reviewEnv.root})
+  t.after(() => restarted.close())
+  const {token: t6} = appPlan
+  const receipt = await restarted('commit', {token: t6}, 'user')
+  assert.equal(receipt.sourceConsumed, true)
+  assert.ok((await readFile(join(reviewEnv.root, receipt.rel, 'content', 'commit-me.md'))).equals(commitBytes))
+  await assert.rejects(stat(commitPath), {code: 'ENOENT'})
+
+  // 4. consumeVerifiedSource fails safely without deleting when hard links or content digest diverge.
+  const linkedPath = join(staging, 'linked.md')
+  const linkedAlias = join(base, 'linked-alias.md')
+  const linkedBytes = Buffer.from('# 硬链接保护\n', 'utf8')
+  await writeFile(linkedPath, linkedBytes)
+  await link(linkedPath, linkedAlias)
+  assert.equal(
+    await consumeVerifiedSource({source: linkedPath, name: 'linked.md', digest: hash(linkedBytes), evidence: false, textOnly: true}, base),
+    false,
+  )
+  await stat(linkedPath)
+  const changedPath = join(staging, 'changed.md')
+  await writeFile(changedPath, '# 已改动\n')
+  assert.equal(
+    await consumeVerifiedSource({source: changedPath, name: 'changed.md', digest: hash(linkedBytes), evidence: false, textOnly: true}, base),
+    false,
+  )
+  await stat(changedPath)
+  assert.equal(owner !== undefined, true)
 })

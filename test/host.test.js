@@ -137,7 +137,7 @@ test('apply registers the single open_assets entry and a user-only runtime skill
   assert.deepEqual(Object.keys(a.tool('asset_catalog').parameters.properties), [])
   assert.deepEqual(
     Object.keys(a.tool('asset_plan').parameters.properties).sort(),
-    ['alternativeLibrary','candidateTags','category','classificationReason','dedupToken','existingTags','id','library','op','patch','relatedAssets','source_file','version'],
+    ['alternativeLibrary','candidateTags','category','classificationReason','consume_source_file','dedupToken','existingTags','id','library','op','patch','relatedAssets','source_file','version'],
   )
   assert.equal(a.tool('asset_plan').parameters.properties.patch.additionalProperties, false)
   for (const key of ['library', 'tags', 'storage', 'entry', 'sourceFile', 'evidence']) {

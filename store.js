@@ -1,7 +1,7 @@
 import {createHash, randomUUID} from 'node:crypto'
 import {constants as fsConstants} from 'node:fs'
 import {lstat, link, mkdir, mkdtemp, open, readdir, realpath, rename, rm, unlink} from 'node:fs/promises'
-import {isAbsolute, join, relative, sep} from 'node:path'
+import {dirname, isAbsolute, join, relative, sep} from 'node:path'
 import {isDeepStrictEqual} from 'node:util'
 import {parseDocument, stringify as yamlStringify} from 'yaml'
 import {inspectEvidence} from './evidence.js'
@@ -498,6 +498,53 @@ export async function readSourceBytes(file, baseDir) {
   const hash = createHash('sha256')
   const bytes = await readRegularBytes(file, MAX_ENTRY_BYTES, {label: '源文件', baseDir, hash})
   return {bytes, digest: hash.digest('hex')}
+}
+
+export async function consumeVerifiedSource(attachment, workspace) {
+  let handle
+  try {
+    const valid = validateAttachment(attachment)
+    if (!valid || !valid.textOnly || valid.evidence || typeof workspace !== 'string' || !isAbsolute(workspace)) {
+      return false
+    }
+    const realWs = await realpath(workspace)
+    const allowedDir = join(realWs, 'staging', 'ingest')
+    if (await realpath(allowedDir) !== allowedDir) return false
+    if (dirname(valid.source) !== allowedDir) return false
+    if (await realpath(valid.source) !== valid.source) return false
+    handle = await open(valid.source, READ_FLAGS)
+    const first = await handle.stat({bigint: true})
+    if (!first.isFile() || first.nlink !== 1n) return false
+    await verifySourcePath(valid.source, first)
+    const hash = createHash('sha256')
+    const buffer = Buffer.allocUnsafe(64 * 1024)
+    let total = 0
+    while (true) {
+      const {bytesRead} = await handle.read(buffer, 0, buffer.length, null)
+      if (bytesRead === 0) break
+      total += bytesRead
+      if (total > MAX_ENTRY_BYTES) return false
+      hash.update(buffer.subarray(0, bytesRead))
+    }
+    const last = await handle.stat({bigint: true})
+    if (last.dev !== first.dev || last.ino !== first.ino || last.nlink !== 1n ||
+        last.size !== first.size || last.mtimeNs !== first.mtimeNs || BigInt(total) !== first.size) {
+      return false
+    }
+    if (hash.digest('hex') !== valid.digest) return false
+    await handle.close()
+    handle = undefined
+    const cur = await lstat(valid.source, {bigint: true})
+    if (!cur.isFile() || cur.isSymbolicLink() || cur.dev !== first.dev || cur.ino !== first.ino || cur.nlink !== 1n) {
+      return false
+    }
+    await unlink(valid.source)
+    return true
+  } catch {
+    return false
+  } finally {
+    if (handle) await handle.close().catch(() => {})
+  }
 }
 
 function decodeText(bytes, preserveBOM = false) {

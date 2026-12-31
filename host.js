@@ -177,7 +177,7 @@ const patchSchema = {
 }
 
 function agentTools(dispatch, ctx) {
-  const planKeys = ['op','id','version','patch','category','library','alternativeLibrary','classificationReason','relatedAssets','existingTags','candidateTags','dedupToken','source_file']
+  const planKeys = ['op','id','version','patch','category','library','alternativeLibrary','classificationReason','relatedAssets','existingTags','candidateTags','dedupToken','source_file','consume_source_file']
   const strings={type:'array',items:{type:'string'}}
   const specs = [
     {
@@ -239,7 +239,7 @@ function agentTools(dispatch, ctx) {
       name: 'asset_plan',
       action: 'plan',
       keys: planKeys,
-      description: '提交资产元数据。新建需 library 和 patch.name，可用顶层 source_file 保存用户指定的工作区文本原件：review 待审批，inbox 直写草稿，active 校验标签、摘要、状态、来源、备注后直接正式入库，同名或正文相同转审批，仅同源不拦截。其他操作需 id 和最新 version，均待审批。待审原因见 reviewReasons。仅 committed:true 且有 receipt 表示已写入。',
+      description: '提交资产元数据。新建需 library 和 patch.name，可用顶层 source_file 保存用户指定的工作区文本原件（staging/ingest/ 暂存文件可传 consume_source_file:true 在写入成功后自动清理）：review 待审批，inbox 直写草稿，active 校验标签、摘要、状态、来源、备注后直接正式入库，同名或正文相同转审批，仅同源不拦截。其他操作需 id 和最新 version，均待审批。待审原因见 reviewReasons。仅 committed:true 且有 receipt 表示已写入。',
       parameters: {
         type: 'object',
         properties: {
@@ -248,6 +248,7 @@ function agentTools(dispatch, ctx) {
           version: {type: 'string', minLength: 1, description: 'asset_read 返回的当前版本；除新建外必填'},
           patch: patchSchema,
           source_file: {type:'string',minLength:1,maxLength:4096,description:'仅 create：用户指定的本地工作区相对路径，UTF-8 .md/.markdown/.txt ≤4 MiB，原样复制为可检索正文；不与备选库同传'},
+          consume_source_file: {type:'boolean',description:'仅 create 且 source_file 位于 staging/ingest/ 下时可用：资产正式写入后自动删除该暂存源文件'},
           library:{type:'string'},alternativeLibrary:{type:'string'},classificationReason:{type:'string',maxLength:1000},
           relatedAssets:{...strings,description:'相似候选 ID，不单独触发审批，不保存为关联；建立关联用 patch.relations'},existingTags:strings,
           candidateTags:{type:'array',items:{type:'object',additionalProperties:false,required:['name','reason'],properties:{name:{type:'string'},reason:{type:'string'}}}},
