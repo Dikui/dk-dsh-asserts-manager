@@ -1,14 +1,15 @@
 // Interactive, synthetic-only evaluation of the plugin's registered skill and tools.
 // Run `node test/scenario.js`; one JSON array of [tool, input] pairs per line.
 import {createInterface} from 'node:readline'
-import {fixture,post} from './host-fixture.js'
+import {fixture,agentScope,post} from './host-fixture.js'
 import {builtinIds} from '../rules.js'
 import assert from 'node:assert/strict'
 const {state,cleanup}=await fixture({after(){}},undefined,builtinIds)
+const scope=agentScope(state);await scope.open()
 const owner=async (action,input={})=>{
   const {body}=await post(state,{action,input});assert.ok(body.ok,body.error?.message);return body.result
 }
-const call=(name,input)=>state.tools.get(name).execute(input)
+const call=(name,input)=>scope.tool(name).execute(input)
 try {
   await owner('catalog')
   console.log(state.skills.get('asset-manager').content)

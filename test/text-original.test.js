@@ -7,7 +7,7 @@ import {link, mkdir, readFile, rename, symlink, writeFile} from 'node:fs/promise
 import {join} from 'node:path'
 import {DatabaseSync} from 'node:sqlite'
 import {zipSync, strToU8} from 'fflate'
-import {fixture, post} from './host-fixture.js'
+import {fixture, agentScope, post} from './host-fixture.js'
 import {createService} from '../service.js'
 
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
@@ -25,7 +25,9 @@ async function setup(t, mode='active') {
     return {mode:'workspace-write',workspaceRoot:base}
   }}}
   ctx.get = key => services[key]
-  const tool = (name, args) => state.tools.get('asset_'+name).execute(args, exec)
+  const scope = agentScope(state, exec.agent)
+  await scope.open()
+  const tool = (name, args, override = exec) => scope.tool('asset_'+name).execute(args, override)
   async function owner(action,input={}) {
     const {body} = await post(state,{action,input})
     assert.ok(body.ok, body.error?.message)
@@ -37,7 +39,7 @@ async function setup(t, mode='active') {
     const {dedupToken} = await tool('search',{groups:['街区','换乘']})
     return {op:'create',library:'market',source_file,patch,existingTags:['通勤观察'],dedupToken}
   }
-  return {base, root, state, owner, services, tool, request}
+  return {base, root, state, owner, services, tool, request, scope}
 }
 
 test('the same large Markdown round-trips byte for byte through asset_plan and owner intake', async t => {
@@ -138,7 +140,7 @@ test('asset_plan accepts a user-selected text inside a workspace asset directory
 })
 
 test('workspace import fails closed on forged roots, unsafe files, secrets outside the sample and oversize', async t => {
-  const {base,root,state,tool,request,services,owner}=await setup(t)
+  const {base,root,state,tool,request,services,owner,scope}=await setup(t)
   const args=await request()
   await writeFile(join(base,file),'示例')
   await symlink(join(base,file),join(base,'link.txt'))
@@ -150,9 +152,15 @@ test('workspace import fails closed on forged roots, unsafe files, secrets outsi
   await writeFile(join(base,'large.md'),Buffer.alloc(4*1024**2+1,65))
   const password = 'fake'
   await writeFile(join(base,'unsafe.md'),original.replace('越过分块边界',` password: ${password} `))
-  const plan=state.tools.get('asset_plan')
-  await assert.rejects(plan.execute(args),/本地 DSH/)
-  await assert.rejects(plan.execute(args,{host:{id:'remote'},agent:{session:{header:{cwd:base}}}}),/本地 DSH/)
+  // A call without the activated Agent identity is rejected by the on-demand entry.
+  const rawPlan = scope.raw('asset_plan')
+  await assert.rejects(rawPlan.execute(args, {}),/Call open_assets first/)
+  await assert.rejects(tool('plan', args, {host:{id:'remote'}}), /本地 DSH/)
+  // The host still fails closed when the active Agent has no resolvable sandbox policy.
+  const policy = services.sandboxPolicy
+  services.sandboxPolicy = undefined
+  await assert.rejects(tool('plan',args),/本地 DSH/)
+  services.sandboxPolicy = policy
   await assert.rejects(tool('plan',{...args,workspace:base}),/不支持/)
   for(const source_file of ['../a.md','sub/../a.md','/tmp/a.md','.hidden/../../a.md','link.txt','sub/up/unsafe.md','hard.txt','bad.txt','binary.md','large.md','unsafe.md','demo.zip','',null]) {
     await assert.rejects(tool('plan',{...args,source_file}),/工作区|链接|UTF-8|敏感|超过/)

@@ -2,6 +2,7 @@ import {readFileSync} from 'node:fs'
 import {isAbsolute, parse, resolve} from 'node:path'
 import {createService, validateRoot} from './service.js'
 import {imageLimit} from './visuals.js'
+import {installOnDemand} from './on-demand.js'
 
 const ROUTE_PATH = '/local-assets/api/dispatch'
 const REQUEST_HEADER = 'x-local-assets-request'
@@ -9,6 +10,8 @@ const MAX_BODY_BYTES = 2 * 1024 * 1024
 const USER_ACTIONS = new Set(['setup', 'catalog', 'tags', 'manageTags', 'search', 'read', 'plan', 'preview', 'commit', 'reject', 'configure', 'rebuild', 'intake', 'image', 'discardImage'])
 const SKILL_NAME = 'asset-manager'
 const SKILL_FILE = new URL('./skills/asset-manager.md', import.meta.url)
+const GUIDE_FILE = new URL('./skills/asset-manager-guide.md', import.meta.url)
+const ENTRY_NAME = 'open_assets'
 
 function nonEmptyString(value) {
   return typeof value === 'string' && value.trim() !== '' ? value.trim() : undefined
@@ -103,9 +106,12 @@ export function apply(ctx, config = {}) {
   ctx.effect(() => () => dispatch.close())
 
   ctx.inject(['tools'], child => {
-    for (const tool of agentTools(dispatch, child)) {
-      child.effect(() => child.tools.register(tool))
-    }
+    installOnDemand(child, {
+      name: ENTRY_NAME,
+      description: '打开个人本地资产库工具。检索、阅读、新建或变更个人资产前调用。',
+      tools: agentTools(dispatch, child),
+      instructions: readFileSync(GUIDE_FILE, 'utf8'),
+    })
   })
 
   ctx.inject(['skills'], child => {
@@ -308,10 +314,10 @@ function assertArgs(args, allowed) {
 function runtimeSkill() {
   return {
     name: SKILL_NAME,
-    description: '检索、阅读或整理个人本地资产时使用。新建按全局策略写入或提案，变更已有资产需用户确认。',
+    description: '检索、阅读或整理个人本地资产时使用。先调用 open_assets 激活资产工具，再按其完整指导操作。',
     source: 'runtime',
     provider: 'dsh-local-assets',
-    invocation: {modelInvocable: true, userInvocable: true},
+    invocation: {modelInvocable: false, userInvocable: true},
     content: readFileSync(SKILL_FILE, 'utf8'),
   }
 }

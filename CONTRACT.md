@@ -11,6 +11,7 @@
 - 新待审提案返回 `committed:false`、`reviewRequired:true` 和 `reviewReasons:[{code,message,assetId?,assetName?}]`。`TITLE_IDENTICAL`、`BODY_IDENTICAL` 分别列出命中资产，同一资产可有多项原因；`MANUAL_REVIEW` 表示手动新建审批，`EXISTING_ASSET` 表示已有资产变更。旧提案可能没有这些字段。
 
 ## 分工
+- 模型初始只看到无参入口 `open_assets`。`asset-manager` 仅供手动调用；六个工具和操作说明按 Agent 激活，不随父会话继承。缺少作用域注册能力时不公开业务工具。
 - Host 注册 `asset-manager` 和六个 `asset_*` 工具（`asset_catalog`、`asset_tags`、`asset_search`、`asset_read`、`asset_plan`、`asset_receipt`）。用户入口是 DSH owner 的同源 POST `/local-assets/api/dispatch`，除图片上传外接收 `{action,input}`（上限 2 MiB），不从客户端输入获取 actor。Web 复用 DSH 身份，允许远程浏览器，Origin 必须匹配服务协议、请求 Host 和监听端口；Desktop 代理仍限本机。资产路径始终位于 DSH 主机。除成功取图外返回 `{ok:true,result}` 或 `{ok:false,error:{code,message}}`。
 - `createService({root,bindings={}})` 创建串行 `dispatch(action,input={},actor='agent')`。`dispatch.close()` 卸载时关闭索引并清理内存态。忽略旧主机授权，迁移时移除规则中的 level 和 permissions。正式资产按全局和各库 required 并集校验，经验库另需原件。
 - `Catalog` 从库 ID 数组重建 SQLite（schema v5），首次查询原子替换旧缓存，不转换清单或正文。按 ID 定位或按条件分页；重复 ID 不参与发现。资产行是 `{meta,rel,version,health}`，rel 为相对根目录的 POSIX 路径。版本取原始 YAML 字节 SHA-256，不是正文摘要或资产身份。

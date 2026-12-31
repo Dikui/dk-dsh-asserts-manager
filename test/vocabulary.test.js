@@ -4,7 +4,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {join} from 'node:path'
 import {readFile,writeFile} from 'node:fs/promises'
-import {fixture,post} from './host-fixture.js'
+import {fixture,agentScope,post} from './host-fixture.js'
 import {Config} from '../host.js'
 import {builtinIds} from '../rules.js'
 import {initialize} from '../tags.js'
@@ -13,7 +13,9 @@ import {createService} from '../service.js'
 
 async function start(t,{empty=false,grants=builtinIds}={}){
   const {state,root}=await fixture(t,undefined,grants)
-  const agent=(name,input={})=>state.tools.get('asset_'+name).execute(input)
+  const scope=agentScope(state)
+  await scope.open()
+  const agent=(name,input={})=>scope.tool('asset_'+name).execute(input)
   async function owner(action,input={}){
     const {body}=await post(state,{action,input})
     if(!body.ok)throw Error(body.error.message)

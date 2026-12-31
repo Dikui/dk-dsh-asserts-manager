@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {readFile,writeFile,readdir,symlink,unlink} from 'node:fs/promises'
 import {join} from 'node:path'
-import {fixture,post} from './host-fixture.js'
+import {fixture,agentScope,post} from './host-fixture.js'
 import {createService} from '../service.js'
 import {load,publish,readPending,savePending} from '../store.js'
 import {imageLimit,validateVisuals} from '../visuals.js'
@@ -18,7 +18,9 @@ function approval({token},review){
 }
 async function setup(t){
   const {state,root}=await fixture(t)
-  const agent=(name,input={})=>state.tools.get('asset_'+name).execute(input)
+  const scope=agentScope(state)
+  await scope.open()
+  const agent=(name,input={})=>scope.tool('asset_'+name).execute(input)
   async function user(action,input={}){
     const {body}=await post(state,{action,input})
     if(!body.ok)throw Error(body.error.message)
