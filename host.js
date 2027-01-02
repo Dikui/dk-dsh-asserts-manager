@@ -229,7 +229,7 @@ function agentTools(dispatch, ctx) {
           id: {type: 'string', minLength: 1, description: '资产 ID'},
           content: {type: 'boolean', description: '是否附带受管入口文本，默认 false'},
           offset: {type: 'integer', minimum: 0, description: '正文起始字节，首次为 0，续读用 nextOffset'},
-          limit: {type: 'integer', minimum: 4, maximum: 262144, description: '正文每页字节上限；超过 256 KiB 的文件默认每页 16 KiB'},
+          limit: {type: 'integer', minimum: 4, maximum: 262144, description: '正文每页字节上限（4～262144）；默认每页 16 KiB'},
         },
         required: ['id'],
         additionalProperties: false,

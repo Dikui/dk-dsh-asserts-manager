@@ -153,9 +153,10 @@ function checkMetaSize(meta){
 }
 
 const MAX_PAGE_BYTES=256*1024
+const DEFAULT_AGENT_PAGE_BYTES=16*1024
 function contentPage(text, {offset=0,limit}, user){
   const bytes=Buffer.from(text)
-  if(limit===undefined)limit=user?bytes.length:bytes.length>MAX_PAGE_BYTES?16*1024:MAX_PAGE_BYTES
+  if(limit===undefined)limit=user?bytes.length:DEFAULT_AGENT_PAGE_BYTES
   else check(Number.isSafeInteger(limit)&&limit>=4&&limit<=MAX_PAGE_BYTES,'正文 limit 必须为 4～262144 字节')
   const continuation=i=>(bytes[i]&0xc0)===0x80
   check(Number.isSafeInteger(offset)&&offset>=0&&offset<=bytes.length&&!continuation(offset),'请使用返回的 nextOffset 续读')

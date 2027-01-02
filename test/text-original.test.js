@@ -508,3 +508,53 @@ test('consume_source_file deletes verified staging/ingest copies on direct and a
   await stat(changedPath)
   assert.equal(owner !== undefined, true)
 })
+
+test('agent asset_read defaults to 16 KiB pages for medium files, while explicit limit and owner may read in full', async t => {
+  const {base, owner, tool, request} = await setup(t, 'active')
+  const name = 'medium.md'
+  // 16382 ASCII bytes + 4-byte emoji forces continuation-byte backoff on default 16 KiB page 1.
+  const body = 'a'.repeat(16382) + '🔎中文' + '丙'.repeat(7000)
+  const bytes = Buffer.from(body, 'utf8')
+  assert.ok(bytes.length > 20 * 1024 && bytes.length < 50 * 1024)
+  await writeFile(join(base, name), bytes)
+  const saved = await tool('plan', await request(name))
+  assert.equal(saved.committed, true)
+  const {id} = saved.receipt
+
+  let offset = 0
+  let stitched = ''
+  let pages = 0
+  while (true) {
+    const page = await tool('read', {id, content: true, ...(pages ? {offset} : {})})
+    pages += 1
+    assert.equal(page.totalBytes, bytes.length)
+    assert.equal(page.sha256, hash(bytes))
+    assert.ok(Buffer.byteLength(page.text) <= 16384)
+    if (pages === 1) {
+      assert.equal(Buffer.byteLength(page.text), 16382)
+      assert.equal(page.nextOffset, 16382)
+    }
+    stitched += page.text
+    if (page.nextOffset === null) break
+    assert.equal(page.nextOffset, Buffer.byteLength(stitched))
+    offset = page.nextOffset
+  }
+  assert.equal(pages, 3)
+  assert.ok(Buffer.from(stitched, 'utf8').equals(bytes))
+
+  for (const limit of [65536, 262144]) {
+    const full = await tool('read', {id, content: true, limit})
+    assert.equal(full.nextOffset, null)
+    assert.equal(full.totalBytes, bytes.length)
+    assert.equal(full.sha256, hash(bytes))
+    assert.equal(full.text, body)
+  }
+  await assert.rejects(tool('read', {id, content: true, limit: 3}), /4～262144/)
+  await assert.rejects(tool('read', {id, content: true, limit: 262145}), /4～262144/)
+
+  const ownerFull = await owner('read', {id, content: true})
+  assert.equal(ownerFull.nextOffset, null)
+  assert.equal(ownerFull.totalBytes, bytes.length)
+  assert.equal(ownerFull.sha256, hash(bytes))
+  assert.equal(ownerFull.text, body)
+})

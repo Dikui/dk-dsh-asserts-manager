@@ -145,6 +145,8 @@ test('apply registers the single open_assets entry and a user-only runtime skill
   }
   assert.deepEqual(a.tool('asset_plan').parameters.properties.op.enum, ['create', 'update', 'archive', 'restore', 'promote'])
   assert.deepEqual(a.tool('asset_read').parameters.required, ['id'])
+  assert.match(a.tool('asset_read').parameters.properties.limit.description, /默认每页 16 KiB/)
+  assert.doesNotMatch(a.tool('asset_read').parameters.properties.limit.description, /超过 256 KiB/)
   assert.deepEqual(a.tool('asset_receipt').parameters.required, ['token'])
 
   // The full guide is preserved on the entry (all six tools, boundaries, untrusted-data rules).
@@ -228,6 +230,42 @@ test('activation is restored for a replayed session from its own successful open
   state.listeners.get('agent/disposed')({agent:scope.agent})
   assert.deepEqual(scope.names(), [])
   assert.equal(state.sections[0].text({scope:scope.agent}), '')
+})
+
+test('live rewind unloads business tools and systemPrompt section until open_assets is called again', async t => {
+  const {state} = await fixture(t, undefined, undefined, {systemPrompt: true})
+  const events = []
+  const session = {id: 'ses-rewind-host', inheritedEventCount: 0, snapshotEvents: () => events}
+  const agent = {session}
+  const scope = agentScope(state, agent)
+  await state.listeners.get('agent/created')({agent, source: 'new'})
+  assert.equal(await scope.open(), 'open_assets: enabled')
+  assert.deepEqual(scope.names().sort(), [...BUSINESS_TOOL_NAMES].sort())
+  assert.match(state.sections[0].text({scope: agent}), /asset_catalog/)
+
+  events.push(
+    {seq: 0, type: 'system/message', surfaceOp: 'append', data: {message: {role: 'system', content: [{type: 'text', text: 'sys'}]}}},
+    {seq: 1, type: 'user/message', surfaceOp: 'append', data: {id: 'u1', role: 'user', source: {kind: 'user'}, content: [{type: 'text', text: 'open'}]}},
+    {seq: 2, type: 'tool/call', data: {callId: 'c1', name: ENTRY_NAME}},
+    {seq: 3, type: 'tool/result', surfaceOp: 'append', data: {message: {toolCallId: 'c1', isError: false, content: [{type: 'text', text: 'open_assets: enabled'}]}}},
+    {seq: 4, type: 'assistant/message', surfaceOp: 'append', data: {message: {role: 'assistant', content: [{type: 'text', text: 'done'}]}}},
+  )
+  const rewind = {
+    seq: 5,
+    type: 'user/message',
+    surfaceOp: {op: 'replace', startSeq: 1, endSeq: 4},
+    sourceEventSeqs: [1, 2, 3, 4],
+    data: {id: 'rewind-1', role: 'user', source: {kind: 'context-tree-rewind'}, content: [{type: 'text', text: 'Conversation rewound.'}]},
+  }
+  events.push(rewind)
+  // Synchronous snapshot path must clear tools and prompt section before any await.
+  state.listeners.get('session/event')(session, rewind)
+  assert.deepEqual(scope.names(), [])
+  assert.equal(state.sections[0].text({scope: agent}), '')
+
+  assert.equal(await scope.open(), 'open_assets: enabled')
+  assert.deepEqual(scope.names().sort(), [...BUSINESS_TOOL_NAMES].sort())
+  assert.match(state.sections[0].text({scope: agent}), /asset_catalog/)
 })
 
 test('entry requires an Agent identity and refuses without a scope-aware registry', async t => {
